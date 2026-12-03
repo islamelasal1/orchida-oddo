@@ -1,0 +1,118 @@
+"""Durable job queue + background worker pool.
+
+Spec: asynchronous, message-driven core; heavy work (mapping, signing,
+submission) happens on background workers so Odoo stays responsive; the queue
+must not lose data on restarts or network outages; horizontal scaling by adding
+workers.
+
+The default broker is database-backed (SQLite/Postgres) with atomic claiming —
+durable, restart-safe and dependency-free, ideal for dev/demo and small sites.
+In production the same Job contract is served by Redis/RabbitMQ + Celery/RQ
+(see docs/ARCHITECTURE.md); workers are stateless and can be scaled out.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import datetime
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session, sessionmaker
+
+from .models import Job, utcnow
+
+log = logging.getLogger("orchida.queue")
+
+
+def enqueue(session: Session, document_id: str, kind: str, max_attempts: int = 5, run_at: datetime | None = None) -> Job:
+    job = Job(document_id=document_id, kind=kind, max_attempts=max_attempts, run_at=run_at or utcnow())
+    session.add(job)
+    session.flush()
+    return job
+
+
+def claim_next(session: Session, worker_name: str) -> Job | None:
+    """Atomically claim the next due job (safe across threads/processes)."""
+    now = utcnow()
+    candidate = session.scalar(
+        select(Job.id)
+        .where(Job.state == "pending", Job.run_at <= now)
+        .order_by(Job.run_at, Job.id)
+        .limit(1)
+    )
+    if candidate is None:
+        return None
+    res = session.execute(
+        update(Job)
+        .where(Job.id == candidate, Job.state == "pending")
+        .values(state="running", locked_by=worker_name, updated_at=now)
+    )
+    session.commit()
+    if res.rowcount == 0:
+        return None  # someone else claimed it
+    return session.get(Job, candidate)
+
+
+def recover_stale(session: Session) -> int:
+    """On startup, requeue jobs left 'running' by a crashed worker."""
+    res = session.execute(
+        update(Job).where(Job.state == "running").values(state="pending", locked_by=None, updated_at=utcnow())
+    )
+    session.commit()
+    return res.rowcount
+
+
+class WorkerPool:
+    def __init__(self, sessions: sessionmaker, handler, count: int = 2, poll_interval: float = 0.25, name: str = "worker"):
+        self.sessions = sessions
+        self.handler = handler  # handler(session, job, worker_name) -> None (commits)
+        self.count = count
+        self.poll_interval = poll_interval
+        self.name = name
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+
+    def start(self) -> None:
+        with self.sessions() as s:
+            recovered = recover_stale(s)
+            if recovered:
+                log.info("Recovered %s stale jobs", recovered)
+        for i in range(self.count):
+            t = threading.Thread(target=self._run, args=(f"{self.name}-{i + 1}",), daemon=True, name=f"{self.name}-{i + 1}")
+            t.start()
+            self._threads.append(t)
+
+    def stop(self, timeout: float = 3.0) -> None:
+        self._stop.set()
+        for t in self._threads:
+            t.join(timeout=timeout)
+
+    def _run(self, worker_name: str) -> None:
+        while not self._stop.is_set():
+            try:
+                with self.sessions() as session:
+                    job = claim_next(session, worker_name)
+                    if job is None:
+                        self._stop.wait(self.poll_interval)
+                        continue
+                    try:
+                        self.handler(session, job, worker_name)
+                        session.commit()
+                    except Exception:  # noqa: BLE001 — safety net: never lose a job
+                        session.rollback()
+                        log.exception("Worker %s crashed on job %s", worker_name, job.id)
+                        with self.sessions() as s2:
+                            j = s2.get(Job, job.id)
+                            if j is not None and j.state == "running":
+                                j.attempts += 1
+                                j.last_error = "worker crash (see logs)"
+                                if j.attempts >= j.max_attempts:
+                                    j.state = "dead"
+                                else:
+                                    j.state = "pending"
+                                    j.run_at = utcnow()
+                                s2.commit()
+            except Exception:  # noqa: BLE001
+                log.exception("Worker loop error")
+                time.sleep(self.poll_interval)

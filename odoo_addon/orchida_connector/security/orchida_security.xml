@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="module_category_orchida" model="ir.module.category">
+        <field name="name">Orchida e-Invoicing</field>
+        <field name="sequence">35</field>
+    </record>
+
+    <record id="group_orchida_user" model="res.groups">
+        <field name="name">Orchida: User</field>
+        <field name="category_id" ref="module_category_orchida"/>
+        <field name="comment">View sync states and logs on invoices.</field>
+    </record>
+
+    <record id="group_orchida_manager" model="res.groups">
+        <field name="name">Orchida: Manager</field>
+        <field name="category_id" ref="module_category_orchida"/>
+        <field name="implied_ids" eval="[(4, ref('group_orchida_user'))]"/>
+        <field name="comment">Selective resend, mapping and connection management.</field>
+        <field name="users" eval="[(4, ref('base.user_admin'))]"/>
+    </record>
+
+    <!-- Multi-company isolation for sync logs -->
+    <record id="rule_orchida_sync_log_company" model="ir.rule">
+        <field name="name">Orchida Sync Log: multi-company</field>
+        <field name="model_id" ref="model_orchida_sync_log"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

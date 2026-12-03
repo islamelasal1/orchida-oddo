@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_move_form_orchida" model="ir.ui.view">
+        <field name="name">account.move.form.orchida</field>
+        <field name="model">account.move</field>
+        <field name="inherit_id" ref="account.view_move_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header" position="inside">
+                <button name="action_orchida_resend" type="object" string="Resend to Orchida"
+                        class="btn-secondary"
+                        invisible="move_type not in ('out_invoice', 'out_refund') or orchida_sync_state not in ('rejected', 'dead_letter', 'connection_error')"
+                        groups="orchida_connector.group_orchida_manager"/>
+                <field name="orchida_sync_state" widget="statusbar"
+                       statusbar_visible="queued,submitted,accepted"
+                       invisible="move_type not in ('out_invoice', 'out_refund') or orchida_sync_state == 'not_sent'"/>
+            </xpath>
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_open_orchida_dashboard" type="object" class="oe_stat_button" icon="fa-exchange"
+                        invisible="orchida_sync_state == 'not_sent'">
+                    <div class="o_stat_info">
+                        <span class="o_stat_text">Orchida</span>
+                        <field name="orchida_sync_state" readonly="1"/>
+                    </div>
+                </button>
+            </xpath>
+            <xpath expr="//notebook" position="inside">
+                <page string="Orchida e-Invoicing" name="orchida_einvoice"
+                      invisible="move_type not in ('out_invoice', 'out_refund', 'in_invoice')">
+                    <group>
+                        <group>
+                            <field name="orchida_sync_state" readonly="1"/>
+                            <field name="orchida_document_id" readonly="1"/>
+                            <field name="orchida_submission_uuid" readonly="1"/>
+                            <field name="orchida_payment_method"/>
+                        </group>
+                        <group>
+                            <field name="orchida_last_error" readonly="1"/>
+                        </group>
+                    </group>
+                </page>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_invoice_tree_orchida" model="ir.ui.view">
+        <field name="name">account.move.tree.orchida</field>
+        <field name="model">account.move</field>
+        <field name="inherit_id" ref="account.view_invoice_tree"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='state']" position="after">
+                <field name="orchida_sync_state" optional="show" string="Orchida"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

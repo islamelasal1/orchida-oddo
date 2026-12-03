@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchida Odoo Connector — لوحة العمليات</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔗</text></svg>">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">◈</div>
+      <div>
+        <div class="brand-name">Orchida</div>
+        <div class="brand-sub" data-i18n="brand_sub">Odoo Connector</div>
+      </div>
+    </div>
+    <nav id="nav">
+      <a href="#/overview" data-view="overview"><span class="ico">◎</span><span data-i18n="nav_overview">نظرة عامة</span></a>
+      <a href="#/documents" data-view="documents"><span class="ico">▤</span><span data-i18n="nav_documents">المستندات</span><span class="badge" id="badge-docs"></span></a>
+      <a href="#/dlq" data-view="dlq"><span class="ico">⚠</span><span data-i18n="nav_dlq">قائمة المرفوضات</span><span class="badge badge-red" id="badge-dlq"></span></a>
+      <a href="#/inbound" data-view="inbound"><span class="ico">⇩</span><span data-i18n="nav_inbound">فواتير الموردين</span></a>
+      <a href="#/mappings" data-view="mappings"><span class="ico">⇄</span><span data-i18n="nav_mappings">محرك التعيين</span></a>
+      <a href="#/companies" data-view="companies"><span class="ico">▦</span><span data-i18n="nav_companies">الشركات والاتصالات</span></a>
+      <a href="#/odoo" data-view="odoo"><span class="ico">◫</span><span data-i18n="nav_odoo">واجهة Odoo</span></a>
+      <a href="#/audit" data-view="audit"><span class="ico">≣</span><span data-i18n="nav_audit">سجل التدقيق</span></a>
+      <a href="#/roadmap" data-view="roadmap"><span class="ico">➤</span><span data-i18n="nav_roadmap">خارطة الطريق</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="conn-line"><span class="dot dot-green"></span><span data-i18n="async_core">نواة لا-متزامنة</span> · <span id="worker-count">2</span> <span data-i18n="workers">عمال</span></div>
+      <div class="conn-line"><span class="dot dot-blue"></span><span data-i18n="webhooks_on">Webhooks مفعّلة</span></div>
+      <div class="version">v1.0.0 · Orchida Soft</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1 id="view-title" data-i18n="nav_overview">نظرة عامة</h1>
+      <div class="topbar-actions">
+        <select id="company-filter" title="Company"></select>
+        <div class="live-pill"><span class="pulse"></span><span data-i18n="live">مباشر</span></div>
+        <button class="btn btn-ghost" id="lang-toggle">EN</button>
+        <button class="btn btn-ghost" id="token-btn" title="API token">🔑</button>
+      </div>
+    </header>
+    <div id="alerts"></div>
+    <section id="view" class="view"></section>
+  </main>
+</div>
+
+<div id="drawer" class="drawer hidden">
+  <div class="drawer-backdrop" onclick="closeDrawer()"></div>
+  <div class="drawer-panel" id="drawer-panel"></div>
+</div>
+
+<div id="modal" class="modal hidden">
+  <div class="drawer-backdrop" onclick="closeModal()"></div>
+  <div class="modal-card" id="modal-card"></div>
+</div>
+
+<div id="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>

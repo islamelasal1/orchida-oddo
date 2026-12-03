@@ -1,0 +1,486 @@
+"""REST API — integration endpoints (Odoo addon / Orchida) + dashboard API."""
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import adapters, audit, mapping, orchestrator, webhooks
+from .models import (
+    ApiKey, Archive, AuditEvent, Company, Document, Job, MappingRule, MockOdooMove, PartnerProfile, utcnow,
+)
+from .security import (
+    Principal, decrypt_text, generate_api_key, generate_signing_keypair, hash_key, key_fingerprint, verify_signature,
+)
+from .state import DLQ_STATES, DocState
+
+router = APIRouter(prefix="/api/v1")
+
+
+# --- Dependencies -----------------------------------------------------------
+
+
+def get_ctx(request: Request):
+    return request.app.state.ctx
+
+
+def get_session(request: Request):
+    with request.app.state.sessions() as session:
+        yield session
+
+
+def get_principal(request: Request, session: Session = Depends(get_session)) -> Principal:
+    auth = request.headers.get("authorization", "")
+    key = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-api-key", "")
+    if not key:
+        raise HTTPException(401, "Missing API key")
+    row = session.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(key), ApiKey.revoked_at.is_(None)))
+    if row is None:
+        raise HTTPException(401, "Invalid or revoked API key")
+    row.last_used_at = utcnow()
+    session.commit()
+    return Principal(key_id=row.id, role=row.role, company_id=row.company_id, label=row.label)
+
+
+def require(role: str):
+    def dep(p: Principal = Depends(get_principal)) -> Principal:
+        if not p.can(role):
+            raise HTTPException(403, f"Requires role '{role}'")
+        return p
+    return dep
+
+
+def scoped_company(p: Principal, session: Session, company_id: int | None) -> int | None:
+    """Enforce multi-company isolation for non-admin keys."""
+    if p.company_id is not None:
+        if company_id is not None and company_id != p.company_id:
+            raise HTTPException(403, "Key is scoped to another company")
+        return p.company_id
+    return company_id
+
+
+def _doc_dict(d: Document, payload: bool = False) -> dict:
+    out = {
+        "id": d.id, "company_id": d.company_id, "direction": d.direction, "doc_type": d.doc_type,
+        "odoo_id": d.odoo_id, "name": d.name, "partner_name": d.partner_name, "partner_tax_id": d.partner_tax_id,
+        "currency": d.currency, "amount_untaxed": d.amount_untaxed, "amount_tax": d.amount_tax,
+        "amount_total": d.amount_total, "issue_date": d.issue_date, "state": d.state,
+        "submission_uuid": d.submission_uuid, "authority_ref": d.authority_ref,
+        "rejection_code": d.rejection_code, "rejection_reason": d.rejection_reason,
+        "attempts": d.attempts, "last_error": d.last_error,
+        "created_at": d.created_at.isoformat() if d.created_at else None,
+        "submitted_at": d.submitted_at.isoformat() if d.submitted_at else None,
+        "finalized_at": d.finalized_at.isoformat() if d.finalized_at else None,
+    }
+    if payload:
+        out["payload"] = d.payload
+    return out
+
+
+def _event_dict(e: AuditEvent) -> dict:
+    return {
+        "id": e.id, "company_id": e.company_id, "document_id": e.document_id, "actor": e.actor,
+        "action": e.action, "from_state": e.from_state, "to_state": e.to_state, "detail": e.detail,
+        "created_at": e.created_at.isoformat() if e.created_at else None,
+    }
+
+
+def _get_doc(session: Session, p: Principal, doc_id: str) -> Document:
+    doc = session.get(Document, doc_id)
+    if doc is None:
+        raise HTTPException(404, "Document not found")
+    if p.company_id is not None and doc.company_id != p.company_id:
+        raise HTTPException(403, "Document belongs to another company")
+    return doc
+
+
+# --- Integration: documents ---------------------------------------------------
+
+
+@router.post("/documents", status_code=202)
+def post_document(body: dict, request: Request, session: Session = Depends(get_session), p: Principal = Depends(require("integration"))):
+    """Called by the Odoo addon the moment an invoice/credit note is posted."""
+    ctx = get_ctx(request)
+    company_id = p.company_id
+    if company_id is None:
+        code = body.get("company_code")
+        company = session.scalar(select(Company).where(Company.code == code)) if code else None
+        if company is None:
+            raise HTTPException(400, "Admin keys must pass company_code")
+        company_id = company.id
+    company = session.get(Company, company_id)
+    if not body.get("name") or not body.get("lines"):
+        raise HTTPException(422, "name and lines are required")
+    doc = orchestrator.create_outbound(session, ctx, company, body, actor=f"odoo:{p.label}")
+    session.commit()
+    return {"document_id": doc.id, "state": doc.state, "odoo_id": doc.odoo_id}
+
+
+@router.get("/documents")
+def list_documents(
+    request: Request, company_id: int | None = None, state: str | None = None, direction: str | None = None,
+    q: str | None = None, limit: int = 100, offset: int = 0,
+    session: Session = Depends(get_session), p: Principal = Depends(require("viewer")),
+):
+    company_id = scoped_company(p, session, company_id)
+    stmt = select(Document).order_by(Document.created_at.desc(), Document.id.desc())
+    if company_id is not None:
+        stmt = stmt.where(Document.company_id == company_id)
+    if state:
+        stmt = stmt.where(Document.state == state)
+    if direction:
+        stmt = stmt.where(Document.direction == direction)
+    if q:
+        like = f"%{q}%"
+        stmt = stmt.where(Document.name.ilike(like) | Document.partner_name.ilike(like))
+    total = session.scalar(select(func.count()).select_from(stmt.subquery()))
+    rows = session.scalars(stmt.limit(min(limit, 500)).offset(offset)).all()
+    return {"total": total, "items": [_doc_dict(d) for d in rows]}
+
+
+@router.get("/documents/{doc_id}")
+def get_document(doc_id: str, request: Request, session: Session = Depends(get_session), p: Principal = Depends(require("viewer"))):
+    doc = _get_doc(session, p, doc_id)
+    events = session.scalars(select(AuditEvent).where(AuditEvent.document_id == doc_id).order_by(AuditEvent.id)).all()
+    archive = session.scalar(select(Archive).where(Archive.document_id == doc_id).order_by(Archive.id.desc()))
+    company = session.get(Company, doc.company_id)
+    return {
+        **_doc_dict(doc, payload=True),
+        "company": {"id": company.id, "name": company.name, "code": company.code, "country": company.country_code,
+                    "adapter": company.adapter_key, "authority": adapters.get(company.adapter_key).authority},
+        "events": [_event_dict(e) for e in events],
+        "archive": {
+            "format": archive.format, "signature_b64": archive.signature_b64[:48] + "…",
+            "signer_fingerprint": archive.signer_fingerprint, "signed_at": archive.signed_at.isoformat(),
+            "retention_years": archive.retention_years,
+        } if archive else None,
+    }
+
+
+@router.post("/documents/{doc_id}/resend")
+def resend_document(doc_id: str, body: dict | None = None, request: Request = None,
+                    session: Session = Depends(get_session), p: Principal = Depends(require("accountant"))):
+    """Selective resend — fix & resubmit without duplicating records."""
+    ctx = get_ctx(request)
+    doc = _get_doc(session, p, doc_id)
+    try:
+        orchestrator.selective_resend(session, ctx, doc, actor=f"{p.role}:{p.label}", corrections=(body or {}).get("corrections"))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    session.commit()
+    return {"document_id": doc.id, "state": doc.state}
+
+
+@router.get("/dead-letter")
+def dead_letter(request: Request, company_id: int | None = None, session: Session = Depends(get_session),
+                p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    stmt = select(Document).where(Document.state.in_([s.value for s in DLQ_STATES])).order_by(Document.updated_at.desc())
+    if company_id is not None:
+        stmt = stmt.where(Document.company_id == company_id)
+    rows = session.scalars(stmt.limit(200)).all()
+    return {"items": [_doc_dict(d) for d in rows]}
+
+
+@router.get("/archives/{doc_id}")
+def get_archive(doc_id: str, request: Request, session: Session = Depends(get_session), p: Principal = Depends(require("accountant"))):
+    doc = _get_doc(session, p, doc_id)
+    archive = session.scalar(select(Archive).where(Archive.document_id == doc_id).order_by(Archive.id.desc()))
+    if archive is None:
+        raise HTTPException(404, "No archive for this document")
+    company = session.get(Company, doc.company_id)
+    content = decrypt_text(archive.content_encrypted)
+    valid = verify_signature(company.public_key_pem, content.encode(), archive.signature_b64)
+    return {"document_id": doc_id, "format": archive.format, "content": content,
+            "signature_valid": valid, "signer_fingerprint": archive.signer_fingerprint,
+            "signed_at": archive.signed_at.isoformat(), "retention_years": archive.retention_years}
+
+
+# --- Webhooks (public, HMAC-verified) ------------------------------------------
+
+
+@router.post("/webhooks/orchida")
+async def orchida_webhook(
+    request: Request,
+    x_orchida_company: str = Header(default=""),
+    x_orchida_timestamp: str = Header(default=""),
+    x_orchida_signature: str = Header(default=""),
+    session: Session = Depends(get_session),
+):
+    ctx = get_ctx(request)
+    company = session.scalar(select(Company).where(Company.code == x_orchida_company))
+    if company is None:
+        raise HTTPException(401, "Unknown company")
+    body = await request.body()
+    try:
+        result = webhooks.process_delivery(session, ctx, company, body, x_orchida_signature, x_orchida_timestamp)
+    except webhooks.WebhookError as e:
+        session.commit()
+        raise HTTPException(401, str(e))
+    session.commit()
+    return result
+
+
+# --- Dashboard: stats / events / audit -------------------------------------------
+
+
+@router.get("/stats")
+def stats(request: Request, company_id: int | None = None, session: Session = Depends(get_session),
+          p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    base = select(Document.state, func.count(Document.id)).group_by(Document.state)
+    if company_id is not None:
+        base = base.where(Document.company_id == company_id)
+    by_state = {s: n for s, n in session.execute(base).all()}
+    midnight = datetime.combine(date.today(), datetime.min.time())
+    today_stmt = select(func.count(Document.id)).where(Document.created_at >= midnight)
+    if company_id is not None:
+        today_stmt = today_stmt.where(Document.company_id == company_id)
+    today = session.scalar(today_stmt) or 0
+    q_stmt = select(func.count(Job.id)).where(Job.state.in_(["pending", "running"]))
+    queue_depth = session.scalar(q_stmt) or 0
+    accepted = by_state.get("accepted", 0)
+    rejected = by_state.get("rejected", 0) + by_state.get("dead_letter", 0)
+    finalized = accepted + rejected
+    # Average submission->finalisation latency over recent accepted docs
+    recent = session.scalars(
+        select(Document).where(Document.state == "accepted", Document.submitted_at.is_not(None), Document.finalized_at.is_not(None))
+        .order_by(Document.finalized_at.desc()).limit(100)
+    ).all()
+    latencies = [(d.finalized_at - d.submitted_at).total_seconds() for d in recent]
+    avg_latency = round(sum(latencies) / len(latencies), 2) if latencies else None
+    total_amount_stmt = select(func.coalesce(func.sum(Document.amount_total), 0)).where(Document.direction == "outbound")
+    if company_id is not None:
+        total_amount_stmt = total_amount_stmt.where(Document.company_id == company_id)
+    return {
+        "by_state": by_state, "today": today, "queue_depth": queue_depth,
+        "acceptance_rate": round(accepted / finalized * 100, 1) if finalized else None,
+        "avg_finalize_seconds": avg_latency,
+        "dlq_count": rejected,
+        "in_processing": sum(by_state.get(s, 0) for s in ("queued", "preparing", "signed", "submitted", "synced", "retrying", "posted")),
+        "total_outbound_amount": session.scalar(total_amount_stmt) or 0,
+    }
+
+
+@router.get("/events")
+def events(request: Request, company_id: int | None = None, limit: int = 40,
+           session: Session = Depends(get_session), p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    stmt = select(AuditEvent).order_by(AuditEvent.id.desc()).limit(min(limit, 200))
+    if company_id is not None:
+        stmt = stmt.where(AuditEvent.company_id == company_id)
+    return {"items": [_event_dict(e) for e in session.scalars(stmt).all()]}
+
+
+@router.get("/audit")
+def audit_trail(request: Request, company_id: int | None = None, document_id: str | None = None,
+                limit: int = 200, offset: int = 0, session: Session = Depends(get_session),
+                p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    stmt = select(AuditEvent).order_by(AuditEvent.id.desc())
+    if company_id is not None:
+        stmt = stmt.where(AuditEvent.company_id == company_id)
+    if document_id:
+        stmt = stmt.where(AuditEvent.document_id == document_id)
+    total = session.scalar(select(func.count()).select_from(stmt.subquery()))
+    rows = session.scalars(stmt.limit(min(limit, 500)).offset(offset)).all()
+    return {"total": total, "items": [_event_dict(e) for e in rows]}
+
+
+# --- Companies / keys / connections ------------------------------------------------
+
+
+def _company_dict(c: Company, session: Session) -> dict:
+    ad = adapters.get(c.adapter_key)
+    keys = session.scalars(select(ApiKey).where(ApiKey.company_id == c.id, ApiKey.revoked_at.is_(None))).all()
+    days = (c.cert_expires_at - date.today()).days if c.cert_expires_at else None
+    return {
+        "id": c.id, "code": c.code, "name": c.name, "legal_name": c.legal_name, "country": c.country_code,
+        "tax_registration_number": c.tax_registration_number, "currency": c.currency, "branch": c.branch,
+        "adapter": {"key": ad.key, "authority": ad.authority, "name_ar": ad.name_ar, "name_en": ad.name_en, "format": ad.format},
+        "cert_expires_at": c.cert_expires_at.isoformat() if c.cert_expires_at else None,
+        "cert_days_left": days,
+        "signer_fingerprint": key_fingerprint(c.public_key_pem) if c.public_key_pem else None,
+        "keys": [{"id": k.id, "label": k.label, "role": k.role, "prefix": k.prefix, "created_at": k.created_at.isoformat()} for k in keys],
+        "odoo_connected": bool(c.odoo_url), "transport": "sim" if not c.odoo_url else "jsonrpc",
+    }
+
+
+@router.get("/companies")
+def list_companies(request: Request, session: Session = Depends(get_session), p: Principal = Depends(require("viewer"))):
+    stmt = select(Company).order_by(Company.id)
+    if p.company_id is not None:
+        stmt = stmt.where(Company.id == p.company_id)
+    return {"items": [_company_dict(c, session) for c in session.scalars(stmt).all()]}
+
+
+@router.post("/companies", status_code=201)
+def create_company(body: dict, request: Request, session: Session = Depends(get_session), p: Principal = Depends(require("admin"))):
+    from .demo import provision_company
+
+    required = ("code", "name", "country_code", "tax_registration_number")
+    if any(not body.get(k) for k in required):
+        raise HTTPException(422, f"Required: {required}")
+    if session.scalar(select(Company).where(Company.code == body["code"])):
+        raise HTTPException(409, "Company code already exists")
+    company, integration_key = provision_company(session, body)
+    audit.record(session, company_id=company.id, actor=f"admin:{p.label}", action="company_created", detail={"code": company.code})
+    session.commit()
+    return {**_company_dict(company, session), "integration_key": integration_key}
+
+
+@router.post("/companies/{company_id}/rotate-key")
+def rotate_key(company_id: int, request: Request, session: Session = Depends(get_session), p: Principal = Depends(require("admin"))):
+    company = session.get(Company, company_id)
+    if company is None:
+        raise HTTPException(404, "Company not found")
+    old = session.scalars(select(ApiKey).where(ApiKey.company_id == company_id, ApiKey.role == "integration", ApiKey.revoked_at.is_(None))).all()
+    for k in old:
+        k.revoked_at = utcnow()
+    new_key = generate_api_key()
+    session.add(ApiKey(company_id=company_id, role="integration", label=f"{company.code} integration", key_hash=hash_key(new_key), prefix=new_key[:12]))
+    audit.record(session, company_id=company_id, actor=f"admin:{p.label}", action="api_key_rotated", detail={"revoked": [k.id for k in old]})
+    session.commit()
+    return {"integration_key": new_key, "prefix": new_key[:12]}
+
+
+@router.get("/adapters")
+def list_adapters(p: Principal = Depends(require("viewer"))):
+    return {"items": [
+        {"key": a.key, "country": a.country, "authority": a.authority, "name_ar": a.name_ar,
+         "name_en": a.name_en, "format": a.format, "currency": a.currency, "extra_rules": a.extra_rules}
+        for a in adapters.all_adapters()
+    ]}
+
+
+# --- Mappings / partners -------------------------------------------------------------
+
+
+@router.get("/mappings/{company_id}")
+def get_mappings(company_id: int, session: Session = Depends(get_session), p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    if company_id is None:
+        raise HTTPException(400, "company_id required")
+    return mapping.dump(session, company_id)
+
+
+@router.put("/mappings/{company_id}")
+def put_mappings(company_id: int, body: dict, request: Request, session: Session = Depends(get_session),
+                 p: Principal = Depends(require("accountant"))):
+    company_id = scoped_company(p, session, company_id)
+    if company_id is None or session.get(Company, company_id) is None:
+        raise HTTPException(400, "Valid company_id required")
+    kind = body.get("kind")
+    if kind not in ("uom", "tax", "payment"):
+        raise HTTPException(422, "kind must be uom/tax/payment")
+    rules = body.get("rules", [])
+    changed = []
+    for r in rules:
+        source = (r.get("source") or "").strip()
+        if not source:
+            continue
+        row = session.scalar(select(MappingRule).where(MappingRule.company_id == company_id, MappingRule.kind == kind, MappingRule.source == source))
+        if row is None:
+            row = MappingRule(company_id=company_id, kind=kind, source=source)
+            session.add(row)
+        row.target = (r.get("target") or "").strip()
+        row.label = r.get("label", "")
+        row.active = bool(r.get("active", True))
+        changed.append(source)
+    audit.record(session, company_id=company_id, actor=f"{p.role}:{p.label}", action="mapping_updated",
+                 detail={"kind": kind, "sources": changed})
+    session.commit()
+    return mapping.dump(session, company_id)
+
+
+@router.get("/partners/{company_id}")
+def get_partners(company_id: int, session: Session = Depends(get_session), p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    rows = session.scalars(select(PartnerProfile).where(PartnerProfile.company_id == company_id).order_by(PartnerProfile.name)).all()
+    return {"items": [
+        {"id": r.id, "odoo_partner_id": r.odoo_partner_id, "name": r.name, "tax_id": r.tax_id,
+         "country": r.country_code, "buyer_type": r.buyer_type, "address": r.address, "issues": r.issues or []}
+        for r in rows
+    ]}
+
+
+# --- Simulated Odoo view (demo) ---------------------------------------------------------
+
+
+@router.get("/odoo/moves")
+def odoo_moves(request: Request, company_id: int | None = None, session: Session = Depends(get_session),
+               p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    stmt = select(MockOdooMove).order_by(MockOdooMove.id.desc()).limit(200)
+    if company_id is not None:
+        stmt = stmt.where(MockOdooMove.company_id == company_id)
+    return {"items": [
+        {"odoo_id": m.odoo_id, "company_id": m.company_id, "move_type": m.move_type, "name": m.name,
+         "partner": m.partner, "amount_total": m.amount_total, "currency": m.currency, "state": m.state,
+         "orchida_state": m.orchida_state, "submission_uuid": m.submission_uuid,
+         "created_at": m.created_at.isoformat()}
+        for m in session.scalars(stmt).all()
+    ]}
+
+
+# --- Demo controls ------------------------------------------------------------------------
+
+
+@router.post("/demo/generate")
+def demo_generate(body: dict, request: Request, session: Session = Depends(get_session), p: Principal = Depends(require("admin"))):
+    from .demo import generate_invoice
+
+    ctx = get_ctx(request)
+    if not ctx.settings.demo_mode:
+        raise HTTPException(400, "Demo mode disabled")
+    company_id = body.get("company_id")
+    company = session.get(Company, company_id) if company_id else session.scalar(select(Company).order_by(Company.id))
+    if company is None:
+        raise HTTPException(404, "No company")
+    scenario = body.get("scenario", "ok")
+    doc = generate_invoice(session, ctx, company, scenario=scenario)
+    session.commit()
+    return {"document_id": doc.id, "state": doc.state, "scenario": scenario, "company_id": company.id}
+
+
+@router.post("/demo/inbound")
+def demo_inbound(body: dict, request: Request, session: Session = Depends(get_session), p: Principal = Depends(require("admin"))):
+    from .demo import generate_inbound
+
+    ctx = get_ctx(request)
+    if not ctx.settings.demo_mode:
+        raise HTTPException(400, "Demo mode disabled")
+    company_id = body.get("company_id")
+    company = session.get(Company, company_id) if company_id else session.scalar(select(Company).order_by(Company.id))
+    if company is None:
+        raise HTTPException(404, "No company")
+    generate_inbound(ctx, company)
+    return {"ok": True, "company_id": company.id}
+
+
+@router.post("/demo/autopilot")
+def demo_autopilot(body: dict, request: Request, p: Principal = Depends(require("admin"))):
+    request.app.state.autopilot_enabled = bool(body.get("enabled", True))
+    return {"autopilot": request.app.state.autopilot_enabled}
+
+
+@router.get("/demo/state")
+def demo_state(request: Request, p: Principal = Depends(require("viewer"))):
+    st = request.app.state
+    return {
+        "demo_mode": st.ctx.settings.demo_mode,
+        "autopilot": getattr(st, "autopilot_enabled", False),
+        "admin_token_hint": st.ctx.settings.admin_token if st.ctx.settings.demo_mode else None,
+        "demo_keys": getattr(st, "demo_keys", {}),
+        "workers": st.ctx.settings.worker_count,
+        "transport": st.ctx.settings.transport,
+    }
+
+
+@router.get("/me")
+def me(p: Principal = Depends(get_principal)):
+    return {"role": p.role, "company_id": p.company_id, "label": p.label}

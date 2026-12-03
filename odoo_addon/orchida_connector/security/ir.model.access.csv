@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_orchida_sync_log_user,orchida.sync.log user,model_orchida_sync_log,group_orchida_user,1,0,0,0
+access_orchida_sync_log_manager,orchida.sync.log manager,model_orchida_sync_log,group_orchida_manager,1,1,1,1

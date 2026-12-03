@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "orchida-odoo-connector"
+version = "1.0.0"
+description = "Orchida Odoo Connector — bi-directional e-invoicing integration between Odoo ERP and the Orchida tax platform (ETA / ZATCA / FTA / DGI / OTA)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary — Orchida Soft" }
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "sqlalchemy>=2.0",
+    "pydantic>=2.6",
+    "jsonschema>=4.21",
+    "cryptography>=42.0",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+# Production message brokers (see docs/ARCHITECTURE.md). The default durable
+# queue is database-backed and needs no extra services.
+redis = ["redis>=5.0"]
+rabbitmq = ["pika>=1.3"]
+
+[tool.setuptools.packages.find]
+include = ["connector*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]

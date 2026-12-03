@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_orchida_sync_log_tree" model="ir.ui.view">
+        <field name="name">orchida.sync.log.tree</field>
+        <field name="model">orchida.sync.log</field>
+        <field name="arch" type="xml">
+            <tree string="Orchida Sync Log" create="false">
+                <field name="create_date"/>
+                <field name="move_id"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="direction"/>
+                <field name="event_type"/>
+                <field name="from_state"/>
+                <field name="to_state"/>
+                <field name="actor"/>
+            </tree>
+        </field>
+    </record>
+
+    <record id="view_orchida_sync_log_form" model="ir.ui.view">
+        <field name="name">orchida.sync.log.form</field>
+        <field name="model">orchida.sync.log</field>
+        <field name="arch" type="xml">
+            <form string="Orchida Sync Event" create="false" edit="false">
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="move_id"/>
+                            <field name="company_id"/>
+                            <field name="direction"/>
+                            <field name="event_type"/>
+                        </group>
+                        <group>
+                            <field name="from_state"/>
+                            <field name="to_state"/>
+                            <field name="actor"/>
+                            <field name="create_date"/>
+                        </group>
+                    </group>
+                    <field name="detail"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_orchida_sync_log_search" model="ir.ui.view">
+        <field name="name">orchida.sync.log.search</field>
+        <field name="model">orchida.sync.log</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="move_id"/>
+                <field name="event_type"/>
+                <filter string="Outbound" name="outbound" domain="[('direction','=','outbound')]"/>
+                <filter string="Inbound" name="inbound" domain="[('direction','=','inbound')]"/>
+                <filter string="Rejections" name="rejected" domain="[('to_state','in',('rejected','dead_letter'))]"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_orchida_sync_log" model="ir.actions.act_window">
+        <field name="name">Sync Log</field>
+        <field name="res_model">orchida.sync.log</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+
+    <record id="action_orchida_dashboard" model="ir.actions.act_url">
+        <field name="name">Orchida Operations Dashboard</field>
+        <field name="url">/orchida/dashboard</field>
+        <field name="target">new</field>
+    </record>
+
+    <menuitem id="menu_orchida_root" name="Orchida e-Invoicing" parent="account.menu_finance"
+              sequence="90" groups="orchida_connector.group_orchida_user"/>
+    <menuitem id="menu_orchida_sync_log" name="Sync Log" parent="menu_orchida_root"
+              action="action_orchida_sync_log" sequence="10"/>
+</odoo>
