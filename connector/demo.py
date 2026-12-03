@@ -26,16 +26,19 @@ COMPANIES = [
         "code": "ORCH-EG", "name": "أوركيديا للتجارة والتوزيع", "legal_name": "Orchida Trading & Distribution S.A.E",
         "country_code": "EG", "tax_registration_number": "300125478912", "currency": "EGP",
         "activity_code": "4620", "branch": "0", "cert_days": 220,
+        "alert_email": "finance@orchida-eg.example", "alert_phone": "+201001234567",
     },
     {
         "code": "ORCH-AE", "name": "Orchida Trading FZ-LLC — Dubai", "legal_name": "Orchida Trading FZ-LLC",
         "country_code": "AE", "tax_registration_number": "100234567800003", "currency": "AED",
         "activity_code": "5190", "branch": "0", "cert_days": 21,  # expiring soon -> dashboard alert
+        "alert_email": "tax@orchida-ae.example", "alert_phone": "+971501234567",
     },
     {
         "code": "ORCH-SA", "name": "شركة أوركيديا الرياض", "legal_name": "Orchida Riyadh Co.",
         "country_code": "SA", "tax_registration_number": "310123456700003", "currency": "SAR",
         "activity_code": "4711", "branch": "0", "cert_days": 320,
+        "alert_email": "vat@orchida-sa.example", "alert_phone": "+966501234567",
     },
 ]
 
@@ -96,6 +99,9 @@ def provision_company(session: Session, spec: dict) -> tuple[Company, str]:
         orchida_client_id=f"client-{spec['code'].lower()}",
         orchida_client_secret_encrypted=encrypt_text(secrets.token_urlsafe(24)),
         validation_overrides=spec.get("validation_overrides"),
+        alert_email=spec.get("alert_email", ""),
+        alert_phone=spec.get("alert_phone", ""),
+        notification_channels=spec.get("notification_channels"),
     )
     session.add(company)
     session.flush()
@@ -114,6 +120,12 @@ def seed_demo(session: Session, ctx) -> dict:
     for spec in COMPANIES:
         existing = session.scalar(select(Company).where(Company.code == spec["code"]))
         if existing:
+            # Backfill notification recipients for companies seeded before the
+            # multi-channel feature existed (idempotent, demo only).
+            if spec.get("alert_email") and not existing.alert_email:
+                existing.alert_email = spec["alert_email"]
+            if spec.get("alert_phone") and not existing.alert_phone:
+                existing.alert_phone = spec["alert_phone"]
             continue
         company, key = provision_company(session, spec)
         demo_keys[company.code] = key
@@ -187,6 +199,36 @@ def generate_invoice(session: Session, ctx, company: Company, scenario: str = "o
         "simulate": scenario,
     }
     return create_outbound(session, ctx, company, payload, actor="odoo:demo")
+
+
+def generate_batch(session: Session, ctx, company: Company, size: int = 10, rng: random.Random | None = None):
+    """Month-end style batch: mostly valid, a few failures to exercise DLQ."""
+    from .orchestrator import create_batch
+
+    rng = rng or random
+    payloads = []
+    for i in range(size):
+        scenario = rng.choices(["ok", "flaky", "rejected", "invalid"], weights=[80, 8, 7, 5])[0]
+        partners = PARTNERS.get(company.country_code, PARTNERS["EG"])
+        products = PRODUCTS.get(company.country_code, PRODUCTS["EG"])
+        partner = next((p for p in partners if not p["vat"]), {**partners[0], "vat": ""}) if scenario == "invalid" \
+            else rng.choice([p for p in partners if p["vat"]] or partners)
+        odoo_id = 50000 + (session.scalar(select(func.count(MockOdooMove.id))) or 0) + i
+        seq = (session.scalar(select(func.count(Document.id)).where(Document.company_id == company.id)) or 0) + i + 1
+        lines = []
+        for prod in rng.sample(products, k=min(len(products), rng.randint(1, 3))):
+            name, code, uom, price, tax = prod
+            lines.append({"name": name, "product_code": code, "uom": uom, "quantity": rng.randint(1, 6),
+                          "unit_price": price, "discount_pct": rng.choice([0, 0, 5]), "tax": tax})
+        payloads.append({
+            "odoo_id": odoo_id, "move_type": "out_invoice",
+            "name": f"INV/{date.today().year}/{seq:05d}",
+            "invoice_date": date.today().isoformat(), "currency": company.currency,
+            "payment_method": rng.choice(PAYMENTS), "partner": dict(partner), "lines": lines,
+            "simulate": scenario,
+        })
+    return create_batch(session, ctx, company, payloads,
+                        label=f"إغلاق الشهر — {date.today():%Y-%m}", actor="odoo:demo-batch")
 
 
 def generate_inbound(ctx, company: Company, rng: random.Random | None = None) -> None:

@@ -56,6 +56,10 @@ class Company(Base):
     odoo_api_key_encrypted: Mapped[str] = mapped_column(Text, default="")
 
     validation_overrides: Mapped[dict | None] = mapped_column(EncryptedJSON, nullable=True)
+    # Notifications (roadmap: multi-channel alerts)
+    alert_email: Mapped[str] = mapped_column(String(160), default="")
+    alert_phone: Mapped[str] = mapped_column(String(30), default="")
+    notification_channels: Mapped[list | None] = mapped_column(EncryptedJSON, nullable=True)  # ["in_app","email","sms"]
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     documents: Mapped[list["Document"]] = relationship(back_populates="company")
@@ -80,6 +84,7 @@ class Document(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    batch_id: Mapped[str | None] = mapped_column(ForeignKey("batches.id"), nullable=True, index=True)
     direction: Mapped[str] = mapped_column(String(10))  # outbound / inbound
     doc_type: Mapped[str] = mapped_column(String(20))  # invoice / credit_note / supplier_invoice
     odoo_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -204,6 +209,53 @@ class WebhookDelivery(Base):
     payload: Mapped[dict | None] = mapped_column(EncryptedJSON, nullable=True)
     processed: Mapped[bool] = mapped_column(Boolean, default=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class Batch(Base):
+    """Month-end / bulk submission group (roadmap: batch processing)."""
+
+    __tablename__ = "batches"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    label: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Notification(Base):
+    """In-app notification (roadmap: multi-channel alerts)."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id"), nullable=True, index=True)
+    document_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(30))  # rejection / dead_letter / cert_expiry / batch_completed
+    severity: Mapped[str] = mapped_column(String(10), default="info")  # info / warning / error
+    title: Mapped[str] = mapped_column(String(200))
+    title_en: Mapped[str] = mapped_column(String(200), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    body_en: Mapped[str] = mapped_column(Text, default="")
+    channels: Mapped[list | None] = mapped_column(EncryptedJSON, nullable=True)
+    read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class OutboxMessage(Base):
+    """Email / SMS delivery log. Demo mode logs; production sends via SMTP/HTTP."""
+
+    __tablename__ = "outbox_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    company_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    channel: Mapped[str] = mapped_column(String(10))  # email / sms
+    recipient: Mapped[str] = mapped_column(String(160))
+    subject: Mapped[str] = mapped_column(String(200), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(12), default="logged")  # logged / sent / failed
+    provider_response: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 

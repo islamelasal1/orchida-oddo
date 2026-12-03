@@ -5,13 +5,14 @@ import json
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import adapters, audit, mapping, orchestrator, webhooks
+from . import adapters, audit, mapping, notifications, orchestrator, reports, setup_templates, tax_engines, webhooks
 from .models import (
-    ApiKey, Archive, AuditEvent, Company, Document, Job, MappingRule, MockOdooMove, PartnerProfile, utcnow,
+    ApiKey, Archive, AuditEvent, Batch, Company, Document, Job, MappingRule, MockOdooMove, Notification,
+    OutboxMessage, PartnerProfile, utcnow,
 )
 from .security import (
     Principal, decrypt_text, generate_api_key, generate_signing_keypair, hash_key, key_fingerprint, verify_signature,
@@ -65,7 +66,7 @@ def scoped_company(p: Principal, session: Session, company_id: int | None) -> in
 
 def _doc_dict(d: Document, payload: bool = False) -> dict:
     out = {
-        "id": d.id, "company_id": d.company_id, "direction": d.direction, "doc_type": d.doc_type,
+        "id": d.id, "company_id": d.company_id, "batch_id": d.batch_id, "direction": d.direction, "doc_type": d.doc_type,
         "odoo_id": d.odoo_id, "name": d.name, "partner_name": d.partner_name, "partner_tax_id": d.partner_tax_id,
         "currency": d.currency, "amount_untaxed": d.amount_untaxed, "amount_tax": d.amount_tax,
         "amount_total": d.amount_total, "issue_date": d.issue_date, "state": d.state,
@@ -123,7 +124,7 @@ def post_document(body: dict, request: Request, session: Session = Depends(get_s
 @router.get("/documents")
 def list_documents(
     request: Request, company_id: int | None = None, state: str | None = None, direction: str | None = None,
-    q: str | None = None, limit: int = 100, offset: int = 0,
+    q: str | None = None, batch_id: str | None = None, limit: int = 100, offset: int = 0,
     session: Session = Depends(get_session), p: Principal = Depends(require("viewer")),
 ):
     company_id = scoped_company(p, session, company_id)
@@ -134,6 +135,8 @@ def list_documents(
         stmt = stmt.where(Document.state == state)
     if direction:
         stmt = stmt.where(Document.direction == direction)
+    if batch_id:
+        stmt = stmt.where(Document.batch_id == batch_id)
     if q:
         like = f"%{q}%"
         stmt = stmt.where(Document.name.ilike(like) | Document.partner_name.ilike(like))
@@ -307,6 +310,8 @@ def _company_dict(c: Company, session: Session) -> dict:
         "signer_fingerprint": key_fingerprint(c.public_key_pem) if c.public_key_pem else None,
         "keys": [{"id": k.id, "label": k.label, "role": k.role, "prefix": k.prefix, "created_at": k.created_at.isoformat()} for k in keys],
         "odoo_connected": bool(c.odoo_url), "transport": "sim" if not c.odoo_url else "jsonrpc",
+        "alert_email": c.alert_email, "alert_phone": c.alert_phone,
+        "notification_channels": c.notification_channels or ["in_app", "email", "sms"],
     }
 
 
@@ -427,6 +432,286 @@ def odoo_moves(request: Request, company_id: int | None = None, session: Session
     ]}
 
 
+# --- Batches (roadmap: batch processing) ------------------------------------------------------
+
+
+@router.post("/documents/batch", status_code=202)
+def post_batch(body: dict, request: Request, session: Session = Depends(get_session),
+               p: Principal = Depends(require("integration"))):
+    """Bulk submission — e.g. month-end closing. Enqueued atomically, drained by workers."""
+    ctx = get_ctx(request)
+    items = body.get("items") or []
+    if not items or len(items) > 500:
+        raise HTTPException(422, "items must contain 1..500 documents")
+    company_id = p.company_id
+    if company_id is None:
+        code = body.get("company_code")
+        company = session.scalar(select(Company).where(Company.code == code)) if code else None
+        if company is None:
+            raise HTTPException(400, "Admin keys must pass company_code")
+        company_id = company.id
+    company = session.get(Company, company_id)
+    for it in items:
+        if not it.get("name") or not it.get("lines"):
+            raise HTTPException(422, "each item needs name and lines")
+    batch = orchestrator.create_batch(session, ctx, company, items, label=body.get("label", ""), actor=f"odoo:{p.label}")
+    session.commit()
+    return {"batch_id": batch.id, "count": len(items), "state": "queued"}
+
+
+def _batch_dict(b: Batch, session: Session) -> dict:
+    rows = session.execute(
+        select(Document.state, func.count(Document.id)).where(Document.batch_id == b.id).group_by(Document.state)
+    ).all()
+    by_state = {s: n for s, n in rows}
+    total = sum(by_state.values())
+    done = sum(n for s, n in by_state.items() if s in ("accepted", "rejected", "dead_letter", "bill_created"))
+    return {
+        "id": b.id, "company_id": b.company_id, "label": b.label, "total": total, "done": done,
+        "progress": round(done / total * 100, 1) if total else 0,
+        "by_state": by_state, "completed_at": b.completed_at.isoformat() if b.completed_at else None,
+        "created_at": b.created_at.isoformat(),
+    }
+
+
+@router.get("/batches")
+def list_batches(company_id: int | None = None, session: Session = Depends(get_session),
+                 p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    stmt = select(Batch).order_by(Batch.created_at.desc()).limit(100)
+    if company_id is not None:
+        stmt = stmt.where(Batch.company_id == company_id)
+    return {"items": [_batch_dict(b, session) for b in session.scalars(stmt).all()]}
+
+
+@router.get("/batches/{batch_id}")
+def get_batch(batch_id: str, session: Session = Depends(get_session), p: Principal = Depends(require("viewer"))):
+    b = session.get(Batch, batch_id)
+    if b is None:
+        raise HTTPException(404, "Batch not found")
+    if p.company_id is not None and b.company_id != p.company_id:
+        raise HTTPException(403, "Batch belongs to another company")
+    docs = session.scalars(select(Document).where(Document.batch_id == batch_id).order_by(Document.created_at)).all()
+    return {**_batch_dict(b, session), "documents": [_doc_dict(d) for d in docs]}
+
+
+# --- Tax reports (roadmap: exportable reports) ---------------------------------------------------
+
+
+@router.get("/reports/tax")
+def tax_report(company_id: int | None = None, date_from: str | None = None, date_to: str | None = None,
+               direction: str = "outbound", format: str = "json", all_states: bool = False,
+               request: Request = None, session: Session = Depends(get_session),
+               p: Principal = Depends(require("accountant"))):
+    ctx = get_ctx(request)
+    company_id = scoped_company(p, session, company_id)
+    if company_id is None:
+        raise HTTPException(400, "company_id required")
+    company = session.get(Company, company_id)
+    if company is None:
+        raise HTTPException(404, "Company not found")
+    today = date.today()
+    date_from = date_from or today.replace(day=1).isoformat()
+    date_to = date_to or today.isoformat()
+    report = reports.generate(session, ctx, company, date_from, date_to, direction=direction, include_all_states=all_states)
+    audit.record(session, company_id=company_id, actor=f"{p.role}:{p.label}", action="report_generated",
+                 detail={"from": date_from, "to": date_to, "format": format, "rows": len(report["rows"])})
+    session.commit()
+    if format == "csv":
+        fname = f"tax_report_{company.code}_{date_from}_{date_to}.csv"
+        return Response(content=reports.to_csv(report), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    return report
+
+
+# --- Live tax engine (roadmap) ---------------------------------------------------------------------
+
+
+@router.post("/tax/calculate")
+def tax_calculate(body: dict, request: Request, session: Session = Depends(get_session),
+                  p: Principal = Depends(require("viewer"))):
+    ctx = get_ctx(request)
+    company_id = scoped_company(p, session, body.get("company_id"))
+    if company_id is None:
+        code = body.get("company_code")
+        company = session.scalar(select(Company).where(Company.code == code)) if code else None
+        company_id = company.id if company else None
+    if company_id is None:
+        raise HTTPException(400, "company_id or company_code required")
+    company = session.get(Company, company_id)
+    canonical, _ = orchestrator.normalize(company, body)
+    return tax_engines.compute(ctx, company, canonical)
+
+
+# --- Setup wizard (roadmap: per-country templates) ---------------------------------------------------
+
+
+@router.get("/setup/templates")
+def setup_templates_list(p: Principal = Depends(require("viewer"))):
+    return {"items": setup_templates.template_list()}
+
+
+@router.post("/setup/company", status_code=201)
+def setup_company(body: dict, request: Request, session: Session = Depends(get_session),
+                  p: Principal = Depends(require("admin"))):
+    from .demo import provision_company
+
+    country = body.get("country")
+    try:
+        spec = setup_templates.company_spec_from_template(country, body)
+    except KeyError as e:
+        raise HTTPException(422, str(e))
+    if not body.get("code") or not body.get("name") or not body.get("tax_registration_number"):
+        raise HTTPException(422, "code, name and tax_registration_number are required")
+    if session.scalar(select(Company).where(Company.code == body["code"])):
+        raise HTTPException(409, "Company code already exists")
+    company, integration_key = provision_company(session, spec)
+    audit.record(session, company_id=company.id, actor=f"admin:{p.label}", action="company_created",
+                 detail={"code": company.code, "template": country})
+    session.commit()
+    return {
+        **_company_dict(company, session),
+        "integration_key": integration_key,
+        "webhook_secret": decrypt_text(company.webhook_secret),
+        "template": setup_templates.TEMPLATES[country],
+        "next_steps": [
+            "Install odoo_addon/orchida_connector in Odoo 17",
+            "Settings → Accounting → Orchida Connector: paste URL, API key, company code, webhook secret",
+            "Post an invoice — it flows automatically",
+        ],
+    }
+
+
+# --- Flexible validation rules (roadmap) ---------------------------------------------------------------
+
+
+@router.get("/validation/rules")
+def validation_rules(p: Principal = Depends(require("viewer"))):
+    from .validation import RULE_CATALOG
+
+    return {"items": RULE_CATALOG}
+
+
+@router.get("/companies/{company_id}/validation")
+def get_validation(company_id: int, session: Session = Depends(get_session), p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    company = session.get(Company, company_id) if company_id else None
+    if company is None:
+        raise HTTPException(400, "Valid company_id required")
+    return {"company_id": company_id, "overrides": company.validation_overrides or {}}
+
+
+@router.put("/companies/{company_id}/validation")
+def put_validation(company_id: int, body: dict, request: Request, session: Session = Depends(get_session),
+                   p: Principal = Depends(require("admin"))):
+    company = session.get(Company, company_id)
+    if company is None:
+        raise HTTPException(404, "Company not found")
+    overrides = body.get("overrides")
+    if not isinstance(overrides, dict):
+        raise HTTPException(422, "overrides must be an object")
+    allowed = {"require_buyer_tax_for_business", "buyer_tax_threshold", "totals_tolerance", "max_future_days",
+               "seller_tax_pattern", "disabled_rules", "per_type"}
+    bad = set(overrides) - allowed
+    if bad:
+        raise HTTPException(422, f"Unknown override keys: {sorted(bad)}")
+    company.validation_overrides = overrides
+    audit.record(session, company_id=company_id, actor=f"admin:{p.label}", action="validation_rules_updated",
+                 detail={"overrides": overrides})
+    session.commit()
+    return {"company_id": company_id, "overrides": overrides}
+
+
+# --- Company settings (notification channels etc.) -------------------------------------------------------
+
+
+@router.put("/companies/{company_id}")
+def update_company(company_id: int, body: dict, request: Request, session: Session = Depends(get_session),
+                   p: Principal = Depends(require("admin"))):
+    company = session.get(Company, company_id)
+    if company is None:
+        raise HTTPException(404, "Company not found")
+    editable = {"name", "legal_name", "alert_email", "alert_phone"}
+    changed = {}
+    for k in editable:
+        if k in body:
+            setattr(company, k, body[k])
+            changed[k] = body[k]
+    if "notification_channels" in body:
+        channels = body["notification_channels"]
+        if not isinstance(channels, list) or any(c not in ("in_app", "email", "sms") for c in channels):
+            raise HTTPException(422, "notification_channels must be a list of in_app/email/sms")
+        company.notification_channels = channels
+        changed["notification_channels"] = channels
+    audit.record(session, company_id=company_id, actor=f"admin:{p.label}", action="company_updated", detail=changed)
+    session.commit()
+    return _company_dict(company, session)
+
+
+# --- Notifications (roadmap: multi-channel) ------------------------------------------------------------------
+
+
+def _notif_dict(n: Notification) -> dict:
+    return {"id": n.id, "company_id": n.company_id, "document_id": n.document_id, "event_type": n.event_type,
+            "severity": n.severity, "title": n.title, "title_en": n.title_en, "body": n.body, "body_en": n.body_en,
+            "channels": n.channels or [], "read": n.read, "created_at": n.created_at.isoformat()}
+
+
+@router.get("/notifications")
+def list_notifications(company_id: int | None = None, unread_only: bool = False, limit: int = 60,
+                       session: Session = Depends(get_session), p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    stmt = select(Notification).order_by(Notification.id.desc()).limit(min(limit, 200))
+    if company_id is not None:
+        stmt = stmt.where(Notification.company_id == company_id)
+    if unread_only:
+        stmt = stmt.where(Notification.read.is_(False))
+    items = session.scalars(stmt).all()
+    unread_stmt = select(func.count(Notification.id)).where(Notification.read.is_(False))
+    if company_id is not None:
+        unread_stmt = unread_stmt.where(Notification.company_id == company_id)
+    return {"items": [_notif_dict(n) for n in items], "unread": session.scalar(unread_stmt) or 0}
+
+
+@router.post("/notifications/{notif_id}/read")
+def read_notification(notif_id: int, session: Session = Depends(get_session), p: Principal = Depends(require("viewer"))):
+    n = session.get(Notification, notif_id)
+    if n is None:
+        raise HTTPException(404, "Notification not found")
+    if p.company_id is not None and n.company_id != p.company_id:
+        raise HTTPException(403, "Notification belongs to another company")
+    n.read = True
+    session.commit()
+    return {"ok": True}
+
+
+@router.post("/notifications/read-all")
+def read_all_notifications(company_id: int | None = None, session: Session = Depends(get_session),
+                           p: Principal = Depends(require("viewer"))):
+    company_id = scoped_company(p, session, company_id)
+    stmt = select(Notification).where(Notification.read.is_(False))
+    if company_id is not None:
+        stmt = stmt.where(Notification.company_id == company_id)
+    for n in session.scalars(stmt).all():
+        n.read = True
+    session.commit()
+    return {"ok": True}
+
+
+@router.get("/outbox")
+def outbox(company_id: int | None = None, limit: int = 60, session: Session = Depends(get_session),
+           p: Principal = Depends(require("admin"))):
+    stmt = select(OutboxMessage).order_by(OutboxMessage.id.desc()).limit(min(limit, 200))
+    if company_id is not None:
+        stmt = stmt.where(OutboxMessage.company_id == company_id)
+    return {"items": [
+        {"id": m.id, "company_id": m.company_id, "channel": m.channel, "recipient": m.recipient,
+         "subject": m.subject, "body": m.body, "status": m.status, "provider_response": m.provider_response,
+         "created_at": m.created_at.isoformat()}
+        for m in session.scalars(stmt).all()
+    ]}
+
+
 # --- Demo controls ------------------------------------------------------------------------
 
 
@@ -460,6 +745,24 @@ def demo_inbound(body: dict, request: Request, session: Session = Depends(get_se
         raise HTTPException(404, "No company")
     generate_inbound(ctx, company)
     return {"ok": True, "company_id": company.id}
+
+
+@router.post("/demo/batch")
+def demo_batch(body: dict, request: Request, session: Session = Depends(get_session),
+               p: Principal = Depends(require("admin"))):
+    from .demo import generate_batch
+
+    ctx = get_ctx(request)
+    if not ctx.settings.demo_mode:
+        raise HTTPException(400, "Demo mode disabled")
+    company_id = body.get("company_id")
+    company = session.get(Company, company_id) if company_id else session.scalar(select(Company).order_by(Company.id))
+    if company is None:
+        raise HTTPException(404, "No company")
+    size = max(1, min(int(body.get("size", 10)), 50))
+    batch = generate_batch(session, ctx, company, size=size)
+    session.commit()
+    return {"batch_id": batch.id, "count": size, "company_id": company.id}
 
 
 @router.post("/demo/autopilot")

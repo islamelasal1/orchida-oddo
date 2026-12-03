@@ -49,6 +49,20 @@ class Settings:
 
     archive_retention_years: int = 7
 
+    # Notifications (roadmap) ----------------------------------------------
+    smtp_host: str = field(default_factory=lambda: os.environ.get("ORCHIDA_SMTP_HOST", ""))
+    smtp_port: int = field(default_factory=lambda: int(os.environ.get("ORCHIDA_SMTP_PORT", "587")))
+    smtp_user: str = field(default_factory=lambda: os.environ.get("ORCHIDA_SMTP_USER", ""))
+    smtp_password: str = field(default_factory=lambda: os.environ.get("ORCHIDA_SMTP_PASSWORD", ""))
+    smtp_from: str = field(default_factory=lambda: os.environ.get("ORCHIDA_SMTP_FROM", ""))
+    smtp_tls: bool = field(default_factory=lambda: _env_bool("ORCHIDA_SMTP_TLS", True))
+    sms_provider_url: str = field(default_factory=lambda: os.environ.get("ORCHIDA_SMS_PROVIDER_URL", ""))
+    sms_provider_token: str = field(default_factory=lambda: os.environ.get("ORCHIDA_SMS_PROVIDER_TOKEN", ""))
+    cert_check_interval: float = field(default_factory=lambda: float(os.environ.get("ORCHIDA_CERT_CHECK_INTERVAL", "300")))
+
+    # Live tax engines (roadmap) --------------------------------------------
+    tax_engine_url: str = field(default_factory=lambda: os.environ.get("ORCHIDA_TAX_ENGINE_URL", ""))
+
     def finalize(self) -> "Settings":
         self.data_dir.mkdir(parents=True, exist_ok=True)
         if not self.database_url:

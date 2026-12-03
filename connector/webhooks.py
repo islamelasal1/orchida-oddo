@@ -98,6 +98,14 @@ def _apply_status(session: Session, ctx, company: Company, event: dict) -> dict:
                  detail={"status": status, "code": event.get("code"), "reason": event.get("reason"),
                          "authority_ref": event.get("authority_ref")})
     ctx.odoo.update_move_state(company, doc.odoo_id, to, doc.submission_uuid, doc.last_error)
+    if status == "rejected":
+        from . import notifications
+
+        notifications.notify_rejection(session, ctx, company, doc)
+    if status in ("accepted", "rejected"):
+        from .orchestrator import check_batch_completion
+
+        check_batch_completion(session, ctx, doc)
     return {"ok": True, "document_id": doc.id, "state": to}
 
 

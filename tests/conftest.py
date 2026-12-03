@@ -21,6 +21,7 @@ EG_SPEC = {
     "code": "TEST-EG", "name": "شركة الاختبار", "legal_name": "Test Co",
     "country_code": "EG", "tax_registration_number": "300125478912", "currency": "EGP",
     "cert_days": 300,
+    "alert_email": "finance@test.example", "alert_phone": "+201000000000",
 }
 AE_SPEC = {
     "code": "TEST-AE", "name": "Test AE", "legal_name": "Test AE LLC",

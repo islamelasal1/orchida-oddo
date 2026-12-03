@@ -21,12 +21,12 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from . import adapters, audit, mapping, validation
-from .models import Archive, Company, Document, Job, MockOdooMove, PartnerProfile, utcnow
+from . import adapters, audit, mapping, notifications, validation
+from .models import Archive, Batch, Company, Document, Job, MockOdooMove, PartnerProfile, utcnow
 from .queue import enqueue
 from .retry import PermanentError, TransientError, next_run_at
 from .security import encrypt_text, key_fingerprint, sign_payload
-from .state import DLQ_STATES, DocState, transition
+from .state import DLQ_STATES, FINAL_STATES, DocState, transition
 
 log = logging.getLogger("orchida.pipeline")
 
@@ -135,11 +135,13 @@ def upsert_partner(session: Session, company: Company, partner: dict) -> Partner
 # --- Entry points ----------------------------------------------------------
 
 
-def create_outbound(session: Session, ctx: Context, company: Company, payload: dict, actor: str = "odoo") -> Document:
+def create_outbound(session: Session, ctx: Context, company: Company, payload: dict, actor: str = "odoo",
+                    batch_id: str | None = None) -> Document:
     canonical, _meta = normalize(company, payload)
     doc = Document(
         id=str(uuid.uuid4()),
         company_id=company.id,
+        batch_id=batch_id,
         direction="outbound",
         doc_type=canonical["doc_type"],
         odoo_id=payload.get("odoo_id"),
@@ -173,6 +175,47 @@ def create_outbound(session: Session, ctx: Context, company: Company, payload: d
             currency=doc.currency, state="posted", orchida_state="queued",
         ))
     return doc
+
+
+def create_batch(session: Session, ctx: Context, company: Company, payloads: list[dict], label: str = "",
+                 actor: str = "odoo") -> Batch:
+    """Bulk submission (roadmap: batch processing for month-end pressure).
+
+    All documents are enqueued atomically in one transaction; workers drain
+    them concurrently. Completion is detected as documents finalize and fires
+    a multi-channel notification.
+    """
+    batch = Batch(id=str(uuid.uuid4()), company_id=company.id, label=label or f"Batch {utcnow():%Y-%m-%d %H:%M}")
+    session.add(batch)
+    session.flush()
+    for payload in payloads:
+        create_outbound(session, ctx, company, payload, actor=actor, batch_id=batch.id)
+    audit.record(session, company_id=company.id, actor=actor, action="batch_created",
+                 detail={"batch_id": batch.id, "label": batch.label, "count": len(payloads)})
+    return batch
+
+
+def check_batch_completion(session: Session, ctx: Context, doc: Document) -> None:
+    """Called whenever a document reaches a final state."""
+    if not doc.batch_id:
+        return
+    batch = session.get(Batch, doc.batch_id)
+    if batch is None or batch.completed_at is not None:
+        return
+    siblings = session.scalars(select(Document).where(Document.batch_id == batch.id)).all()
+    final_values = {s.value for s in FINAL_STATES}
+    if any(d.state not in final_values for d in siblings):
+        return
+    batch.completed_at = utcnow()
+    stats = {
+        "total": len(siblings),
+        "accepted": sum(1 for d in siblings if d.state == DocState.ACCEPTED.value),
+        "failed": sum(1 for d in siblings if d.state in (DocState.REJECTED.value, DocState.DEAD_LETTER.value)),
+    }
+    company = session.get(Company, batch.company_id)
+    audit.record(session, company_id=batch.company_id, actor="system", action="batch_completed",
+                 detail={"batch_id": batch.id, **stats})
+    notifications.notify_batch_completed(session, ctx, company, batch, stats)
 
 
 def create_inbound(session: Session, ctx: Context, company: Company, payload: dict, actor: str = "orchida") -> Document:
@@ -267,6 +310,8 @@ def _move(session, ctx, company, doc, to, actor, action="state_change", detail=N
     audit.record(session, company_id=company.id, document_id=doc.id, actor=actor, action=action,
                  from_state=frm, to_state=to, detail=detail)
     ctx.odoo.update_move_state(company, doc.odoo_id, to, doc.submission_uuid, doc.last_error)
+    if to in {s.value for s in FINAL_STATES}:
+        check_batch_completion(session, ctx, doc)
 
 
 def _dead(session, ctx, company, doc, job, reason, actor, detail=None):
@@ -274,6 +319,7 @@ def _dead(session, ctx, company, doc, job, reason, actor, detail=None):
     _move(session, ctx, company, doc, DocState.DEAD_LETTER, actor, action="dead_letter", detail=detail)
     job.state = "dead"
     job.last_error = reason
+    notifications.notify_dead_letter(session, ctx, company, doc)
 
 
 def _process_outbound(session: Session, job: Job, doc: Document, company: Company, worker: str, ctx: Context) -> None:

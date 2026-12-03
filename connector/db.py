@@ -29,3 +29,37 @@ def make_engine(database_url: str):
 
 def make_sessionmaker(engine) -> sessionmaker:
     return sessionmaker(bind=engine, expire_on_commit=False, future=True)
+
+
+def ensure_columns(engine) -> None:
+    """Best-effort additive migration for SQLite (demo/dev).
+
+    create_all() adds new tables but not new columns on existing ones; this
+    adds any missing nullable/defaulted columns so upgrades keep demo data.
+    Production Postgres deployments should use proper migrations (Alembic).
+    """
+    if not str(engine.url).startswith("sqlite"):
+        return
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if table.name not in tables:
+                continue
+            existing = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in existing:
+                    continue
+                coltype = col.type.compile(engine.dialect)
+                ddl = f'ALTER TABLE {table.name} ADD COLUMN {col.name} {coltype}'
+                if col.default is not None and getattr(col.default, "is_scalar", False):
+                    default = col.default.arg
+                    if isinstance(default, str):
+                        ddl += f" DEFAULT '{default}'"
+                    elif isinstance(default, (int, float)):
+                        ddl += f" DEFAULT {default}"
+                    elif isinstance(default, bool):
+                        ddl += f" DEFAULT {int(default)}"
+                conn.execute(text(ddl))

@@ -83,16 +83,38 @@ class Issue:
         return {"code": self.code, "field": self.field, "message": self.message, "message_en": self.message_en}
 
 
-def _defaults(company) -> dict:
+# Flexible validation rules (roadmap): every rule can be disabled per company,
+# and overrides can be scoped per document type (invoice / credit_note).
+RULE_CATALOG = [
+    {"code": "schema", "ar": "مطابقة المخطط القياسي للبنية", "en": "Structural schema match", "disableable": False},
+    {"code": "seller_tax_id", "ar": "صيغة الرقم الضريبي للمنشأة", "en": "Seller TIN format", "disableable": True},
+    {"code": "buyer_tax_id_missing", "ar": "الرقم الضريبي للمشتري مطلوب", "en": "Buyer TIN required", "disableable": True},
+    {"code": "buyer_tax_id_format", "ar": "صيغة الرقم الضريبي للمشتري", "en": "Buyer TIN format", "disableable": True},
+    {"code": "payment_unmapped", "ar": "تعيين طريقة الدفع لكود معتمد", "en": "Payment method mapped", "disableable": True},
+    {"code": "uom_unmapped", "ar": "ترجمة وحدة القياس إلى UnitCode", "en": "UoM mapped to UnitCode", "disableable": True},
+    {"code": "tax_unmapped", "ar": "تعيين الفئة الضريبية لكود الهيئة", "en": "Tax category mapped", "disableable": True},
+    {"code": "totals_mismatch", "ar": "اتساق الإجماليات مع البنود", "en": "Totals consistency", "disableable": True},
+    {"code": "future_date", "ar": "تاريخ الإصدار ليس في المستقبل", "en": "Issue date not in future", "disableable": True},
+    {"code": "bad_date", "ar": "صلاحية تاريخ الإصدار", "en": "Valid issue date", "disableable": False},
+    {"code": "currency", "ar": "عملة المستند عملة الهيئة", "en": "Authority currency", "disableable": True},
+]
+
+
+def _defaults(company, doc_type: str = "invoice") -> dict:
     base = {
         "require_buyer_tax_for_business": True,
         "buyer_tax_threshold": 500.0,  # B2C transactions above this need a buyer ID
         "totals_tolerance": 0.05,
         "max_future_days": 1,
         "seller_tax_pattern": TAX_ID_PATTERNS.get(company.country_code, r"^.{5,20}$"),
+        "disabled_rules": [],
+        "per_type": {},
     }
-    if company.validation_overrides:
-        base.update(company.validation_overrides)
+    overrides = company.validation_overrides or {}
+    base.update({k: v for k, v in overrides.items() if k != "per_type"})
+    per_type = overrides.get("per_type") or {}
+    if doc_type in per_type:
+        base.update(per_type[doc_type])
     return base
 
 
@@ -100,7 +122,8 @@ def validate_invoice(session: Session, company, canonical: dict) -> list[Issue]:
     import re
 
     issues: list[Issue] = []
-    cfg = _defaults(company)
+    cfg = _defaults(company, canonical.get("doc_type", "invoice"))
+    disabled = set(cfg.get("disabled_rules") or [])
 
     # 1) Structural schema --------------------------------------------------
     for err in sorted(_validator.iter_errors(canonical), key=lambda e: str(e.path)):
@@ -194,4 +217,5 @@ def validate_invoice(session: Session, company, canonical: dict) -> list[Issue]:
                   f"عملة المستند يجب أن تكون {expected_ccy} لهذه الهيئة",
                   f"Document currency must be {expected_ccy} for this authority")
         )
-    return issues
+    # Flexible rules: company-disabled rules are skipped (schema/bad_date are structural)
+    return [i for i in issues if i.code not in disabled]

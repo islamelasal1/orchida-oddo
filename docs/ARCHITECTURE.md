@@ -96,7 +96,15 @@ Auth: `Authorization: Bearer <key>` or `X-API-Key`. Roles: `admin` > `accountant
 | `GET /partners/{company_id}` | viewer | Partner tax profiles & issues |
 | `GET /adapters` | viewer | Registered authority adapters |
 | `GET /odoo/moves` | viewer | Simulated Odoo mirror (demo) |
-| `POST /demo/generate`, `/demo/inbound`, `/demo/autopilot` | admin | Demo traffic controls |
+| `POST /demo/generate`, `/demo/inbound`, `/demo/batch`, `/demo/autopilot` | admin | Demo traffic controls |
+| `POST /documents/batch`, `GET /batches`, `GET /batches/{id}` | integration/viewer | Bulk submission + progress/completion |
+| `GET /reports/tax?company_id&date_from&date_to&format=csv\|json&all_states` | accountant | Authority-aligned tax report export |
+| `POST /tax/calculate` | viewer | Live tax-engine breakdown preview |
+| `GET /setup/templates`, `POST /setup/company` | viewer/admin | Per-country onboarding wizard |
+| `GET /validation/rules`, `GET/PUT /companies/{id}/validation` | viewer/admin | Flexible rule catalog + overrides |
+| `PUT /companies/{id}` | admin | Alert recipients & notification channels |
+| `GET /notifications`, `POST /notifications/{id}/read`, `POST /notifications/read-all` | viewer | In-app notification center |
+| `GET /outbox` | admin | Email/SMS delivery log |
 
 `corrections` for resend: `{"partner_vat": "…", "payment_method": "credit",
 "lines": [{"index":0, "uom":"Units", "tax":"standard_vat"}]}` — totals are recomputed
@@ -149,8 +157,40 @@ install "Orchida Odoo Connector — e-Invoicing"). Configure per company under
 | `ORCHIDA_RETRY_BASE` / `ORCHIDA_RETRY_MAX` | `2` / `5` | Backoff base seconds / max attempts |
 | `ORCHIDA_AUTOPILOT` / `ORCHIDA_AUTOPILOT_INTERVAL` | `1` / `7` | Demo traffic generator |
 | `ORCHIDA_SIM_INLINE` | `0` | Deterministic inline callbacks (tests) |
+| `ORCHIDA_SMTP_HOST/PORT/USER/PASSWORD/FROM/TLS` | — | Email notifications (unset ⇒ outbox logging) |
+| `ORCHIDA_SMS_PROVIDER_URL/TOKEN` | — | SMS notifications via HTTP provider (unset ⇒ outbox logging) |
+| `ORCHIDA_CERT_CHECK_INTERVAL` | `300` | Certificate-expiry checker interval (seconds) |
+| `ORCHIDA_TAX_ENGINE_URL` | — | Remote tax engine endpoint (unset ⇒ local computation) |
 
-## 9. Demo simulators
+## 9. Roadmap features (implemented)
+
+- **Batch processing**: `POST /documents/batch` enqueues up to 500 documents in one
+  transaction; workers drain concurrently. Completion is detected as documents finalize
+  (`check_batch_completion`) and fires a multi-channel notification. Horizontal scaling:
+  run `python3 scripts/worker.py` on any node sharing the database — jobs are claimed
+  atomically, so capacity adds linearly without duplication.
+- **Tax engines**: `tax_engines.compute()` returns per-line/per-code breakdowns. Local
+  mode is deterministic from the authority rate table; set `ORCHIDA_TAX_ENGINE_URL` to
+  delegate to a remote engine (falls back to local on failure). Used by reports and
+  `POST /tax/calculate`.
+- **Reports**: `GET /reports/tax` builds rows with country-specific tax columns
+  (EG: T1…Z1; SA/AE/OM: S/Z/E/O; MA: TVA20/TVA10/…), credit notes negative, a TOTAL row
+  in CSV, UTF-8 BOM for Excel Arabic. Default scope: accepted/synced/submitted documents;
+  `all_states=true` includes rejected/DLQ for audit.
+- **Setup wizard**: `GET /setup/templates` exposes per-country templates (TIN pattern,
+  currency, adapter, validation defaults); `POST /setup/company` provisions signing
+  identity, mappings, keys and returns the integration key + webhook secret once.
+- **Notifications**: `notifications.notify()` fans out to in-app + email + SMS per
+  company channel config. Triggers: authority rejection, dead-letter, batch completion,
+  certificate expiry (checker thread, once per 24h per company, ≤30 days). Demo mode
+  logs email/SMS to `outbox_messages`; production sends via SMTP (`ORCHIDA_SMTP_*`) and
+  an SMS HTTP provider (`ORCHIDA_SMS_PROVIDER_URL/TOKEN`).
+- **Flexible validation**: per-company `validation_overrides` supports `disabled_rules`,
+  numeric thresholds, and `per_type` scoping (e.g. relax buyer-TIN for credit notes).
+  The rule catalog is exposed at `GET /validation/rules`; structural schema checks
+  cannot be disabled.
+
+## 10. Demo simulators
 
 `SimulatedOrchida` issues OAuth2-style tokens, accepts submissions, and pushes signed
 webhooks (`synced` → `accepted`/`rejected`) after a short latency. Scenario injection via

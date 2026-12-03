@@ -14,8 +14,9 @@ from sqlalchemy import select
 from . import orchestrator, webhooks
 from .api import router
 from .config import Settings
-from .db import Base, make_engine, make_sessionmaker
+from .db import Base, ensure_columns, make_engine, make_sessionmaker
 from .models import ApiKey
+from .notifications import CertificateChecker
 from .odoo_client import JsonRpcOdooClient, RoutingOdooClient, SimulatedOdoo
 from .orchida_client import HttpOrchidaClient, SimulatedOrchida
 from .queue import WorkerPool
@@ -26,20 +27,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname
 log = logging.getLogger("orchida.app")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    settings = (settings or Settings()).finalize()
-    init_crypto(settings.fernet_key)
-    engine = make_engine(settings.database_url)
-    Base.metadata.create_all(engine)
-    sessions = make_sessionmaker(engine)
-
-    # Bootstrap the dashboard admin key.
-    with sessions() as s:
-        if not s.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(settings.admin_token))):
-            s.add(ApiKey(company_id=None, role="admin", label="Dashboard admin",
-                         key_hash=hash_key(settings.admin_token), prefix=settings.admin_token[:12]))
-            s.commit()
-
+def build_context(settings: Settings, sessions) -> orchestrator.Context:
+    """Wire the pipeline context (shared by the API app and standalone workers)."""
     ctx = orchestrator.Context(settings=settings, sessions=sessions, orchida=None, odoo=None)
     if settings.transport == "sim":
         ctx.orchida = SimulatedOrchida(
@@ -50,6 +39,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     else:
         ctx.orchida = HttpOrchidaClient(settings.orchida_base_url, settings.orchida_tls_cert or None, settings.orchida_tls_key or None)
     ctx.odoo = RoutingOdooClient(SimulatedOdoo(sessions), JsonRpcOdooClient(), demo=settings.demo_mode)
+    return ctx
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = (settings or Settings()).finalize()
+    init_crypto(settings.fernet_key)
+    engine = make_engine(settings.database_url)
+    Base.metadata.create_all(engine)
+    ensure_columns(engine)
+    sessions = make_sessionmaker(engine)
+
+    # Bootstrap the dashboard admin key.
+    with sessions() as s:
+        if not s.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(settings.admin_token))):
+            s.add(ApiKey(company_id=None, role="admin", label="Dashboard admin",
+                         key_hash=hash_key(settings.admin_token), prefix=settings.admin_token[:12]))
+            s.commit()
+
+    ctx = build_context(settings, sessions)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -67,11 +75,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             autopilot = Autopilot(ctx, app.state, interval=settings.autopilot_interval)
             autopilot.start()
             app.state.autopilot = autopilot
+        cert_checker = CertificateChecker(ctx, interval=settings.cert_check_interval)
+        cert_checker.start()
+        app.state.cert_checker = cert_checker
         log.info("Orchida Odoo Connector started (demo=%s transport=%s workers=%s)",
                  settings.demo_mode, settings.transport, settings.worker_count)
         yield
         if getattr(app.state, "autopilot", None):
             app.state.autopilot.stop()
+        cert_checker.stop()
         pool.stop()
 
     app = FastAPI(title="Orchida Odoo Connector", version="1.0.0", lifespan=lifespan)

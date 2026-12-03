@@ -114,12 +114,21 @@ invoice; supplier invoices arrive as draft vendor bills. See
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full API reference, broker scaling
 and security notes.
 
-## Roadmap (per spec — scheduled)
+## Roadmap — now implemented ✅
 
-Batch processing & horizontal worker scaling · live tax-engine integration · exportable tax
-reports · per-country setup wizards · multi-channel notifications (SMS/email/in-app) ·
-flexible per-invoice-type validation rules. (In-app certificate-expiry alerts and
-configurable validation overrides are already active.)
+All six scheduled items from the spec are live in this release:
+
+| Feature | Where |
+|---|---|
+| **Batch processing + horizontal scaling** | `POST /api/v1/documents/batch`, Batches view, `scripts/worker.py` (add worker nodes sharing the DB; atomic job claiming) |
+| **Live tax engines** | `connector/tax_engines.py` — per-authority breakdowns, `POST /api/v1/tax/calculate`, remote engine hook (`ORCHIDA_TAX_ENGINE_URL`) with local fallback |
+| **Exportable tax reports** | Reports view + `GET /api/v1/reports/tax?format=csv\|json` — authority columns per country, credit-note signs, totals row, Excel-friendly Arabic CSV |
+| **Per-country setup wizard** | Companies → "Add company": 3-step wizard with prebuilt templates (EG/AE/SA/MA/OM), issues API key + webhook secret once |
+| **Multi-channel notifications** | In-app bell + email (SMTP) + SMS (HTTP provider); triggers: rejection, DLQ, certificate expiry (24h dedup), batch completion; demo outbox viewer |
+| **Flexible validation rules** | Mapping & validation view → rules tab: enable/disable per rule, thresholds, per-document-type overrides (`PUT /api/v1/companies/{id}/validation`) |
+
+Production notification delivery: set `ORCHIDA_SMTP_HOST/PORT/USER/PASSWORD/FROM` and
+`ORCHIDA_SMS_PROVIDER_URL/TOKEN`; without them, messages are logged to the outbox (demo).
 
 ---
 © Orchida Soft — powered by Orchida Tax. Built from the official product specification.

@@ -24,7 +24,10 @@
       <a href="#/documents" data-view="documents"><span class="ico">▤</span><span data-i18n="nav_documents">المستندات</span><span class="badge" id="badge-docs"></span></a>
       <a href="#/dlq" data-view="dlq"><span class="ico">⚠</span><span data-i18n="nav_dlq">قائمة المرفوضات</span><span class="badge badge-red" id="badge-dlq"></span></a>
       <a href="#/inbound" data-view="inbound"><span class="ico">⇩</span><span data-i18n="nav_inbound">فواتير الموردين</span></a>
-      <a href="#/mappings" data-view="mappings"><span class="ico">⇄</span><span data-i18n="nav_mappings">محرك التعيين</span></a>
+      <a href="#/mappings" data-view="mappings"><span class="ico">⇄</span><span data-i18n="nav_mappings">محرك التعيين والتحقق</span></a>
+      <a href="#/reports" data-view="reports"><span class="ico">▧</span><span data-i18n="nav_reports">التقارير الضريبية</span></a>
+      <a href="#/batches" data-view="batches"><span class="ico">▥</span><span data-i18n="nav_batches">الدفعات</span></a>
+      <a href="#/notifications" data-view="notifications"><span class="ico">🔔</span><span data-i18n="nav_notifications">الإشعارات</span><span class="badge badge-red" id="badge-notifs"></span></a>
       <a href="#/companies" data-view="companies"><span class="ico">▦</span><span data-i18n="nav_companies">الشركات والاتصالات</span></a>
       <a href="#/odoo" data-view="odoo"><span class="ico">◫</span><span data-i18n="nav_odoo">واجهة Odoo</span></a>
       <a href="#/audit" data-view="audit"><span class="ico">≣</span><span data-i18n="nav_audit">سجل التدقيق</span></a>
@@ -43,6 +46,7 @@
       <div class="topbar-actions">
         <select id="company-filter" title="Company"></select>
         <div class="live-pill"><span class="pulse"></span><span data-i18n="live">مباشر</span></div>
+        <button class="btn btn-ghost bell-btn" id="bell-btn" onclick="location.hash='#/notifications'" title="Notifications">🔔<span class="bell-count hidden" id="bell-count"></span></button>
         <button class="btn btn-ghost" id="lang-toggle">EN</button>
         <button class="btn btn-ghost" id="token-btn" title="API token">🔑</button>
       </div>
