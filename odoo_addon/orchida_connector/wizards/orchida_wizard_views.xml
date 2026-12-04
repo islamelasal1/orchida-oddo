@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_orchida_resend_wizard" model="ir.ui.view">
+        <field name="name">orchida.resend.wizard.form</field>
+        <field name="model">orchida.resend.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Orchida — Fix &amp; Resend">
+                <group>
+                    <field name="move_id" readonly="1"/>
+                    <field name="partner_vat" placeholder="e.g. 455128901"/>
+                    <field name="payment_method"/>
+                </group>
+                <footer>
+                    <button name="action_apply" type="object" string="Fix &amp; Resend" class="btn-primary"/>
+                    <button string="Cancel" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_orchida_partner_wizard" model="ir.ui.view">
+        <field name="name">orchida.partner.wizard.form</field>
+        <field name="model">orchida.partner.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Orchida — Partner Tax Profile">
+                <group>
+                    <field name="partner_id" readonly="1"/>
+                    <field name="tax_id"/>
+                    <field name="buyer_type"/>
+                    <field name="resend_dlq"/>
+                </group>
+                <footer>
+                    <button name="action_apply" type="object" string="Save &amp; Resend" class="btn-primary"/>
+                    <button string="Cancel" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_orchida_tax_report_wizard" model="ir.ui.view">
+        <field name="name">orchida.tax.report.wizard.form</field>
+        <field name="model">orchida.tax.report.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Orchida — Tax Report">
+                <group>
+                    <field name="date_from"/>
+                    <field name="date_to"/>
+                    <field name="report_format"/>
+                </group>
+                <footer>
+                    <button name="action_download" type="object" string="Download" class="btn-primary"/>
+                    <button string="Cancel" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_orchida_tax_report" model="ir.actions.act_window">
+        <field name="name">Orchida Tax Report</field>
+        <field name="res_model">orchida.tax.report.wizard</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+
+    <!-- Batch submission bound to the invoice list selection -->
+    <record id="action_orchida_batch_send" model="ir.actions.server">
+        <field name="name">Send to Orchida (batch)</field>
+        <field name="model_id" ref="account.model_account_move"/>
+        <field name="binding_model_id" ref="account.model_account_move"/>
+        <field name="binding_view_types">list</field>
+        <field name="state">code</field>
+        <field name="code">action = records.action_orchida_batch_send()</field>
+        <field name="groups_id" eval="[(4, ref('orchida_connector.group_orchida_manager'))]"/>
+    </record>
+</odoo>

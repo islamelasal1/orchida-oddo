@@ -107,6 +107,18 @@ def test_pdf_export(client, eg):
     assert "attachment" in r.headers["content-disposition"]
 
 
+def test_batch_response_maps_documents(client, eg):
+    key = {"X-API-Key": eg["integration_key"]}
+    r = client.post("/api/v1/documents/batch", headers=key, json={
+        "label": "map-test", "items": [invoice_payload(odoo_id=1008), invoice_payload(odoo_id=1009)]})
+    assert r.status_code == 202
+    body = r.json()
+    assert body["count"] == 2
+    assert {d["odoo_id"] for d in body["documents"]} == {1008, 1009}
+    for d in body["documents"]:
+        assert d["document_id"] and d["state"]  # workers may already be draining
+
+
 def test_metrics_endpoint(client, eg):
     key = {"X-API-Key": eg["integration_key"]}
     doc_id = client.post("/api/v1/documents", headers=key, json=invoice_payload(odoo_id=1005)).json()["document_id"]

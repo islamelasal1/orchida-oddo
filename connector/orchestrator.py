@@ -63,6 +63,21 @@ def normalize(company: Company, payload: dict) -> tuple[dict, dict]:
                 "tax": l.get("tax", "standard_vat"),
             }
         )
+    # Document-level fees/charges (spec figure 1: الخصومات، الرسوم، طريقة الدفع).
+    # Fees become tagged lines so validation, tax breakdown, UBL/JSON adapters,
+    # PDF and tax reports all carry them without special-casing downstream.
+    for fee in payload.get("fees") or []:
+        lines.append({
+            "name": fee.get("name", "رسوم"),
+            "product_code": fee.get("product_code", ""),
+            "internal_code": "",
+            "uom": fee.get("uom", "Units"),
+            "quantity": 1.0,
+            "unit_price": float(fee.get("amount", 0)),
+            "discount_pct": 0.0,
+            "tax": fee.get("tax", "standard_vat"),
+            "is_fee": True,
+        })
     net = round(sum(l["quantity"] * l["unit_price"] * (1 - l["discount_pct"] / 100) for l in lines), 2)
     tax = round(
         sum(

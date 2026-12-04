@@ -73,4 +73,7 @@
               sequence="90" groups="orchida_connector.group_orchida_user"/>
     <menuitem id="menu_orchida_sync_log" name="Sync Log" parent="menu_orchida_root"
               action="action_orchida_sync_log" sequence="10"/>
+    <menuitem id="menu_orchida_tax_report" name="Tax Report" parent="menu_orchida_root"
+              action="action_orchida_tax_report" sequence="20"
+              groups="orchida_connector.group_orchida_manager"/>
 </odoo>

@@ -532,7 +532,9 @@ def post_batch(body: dict, request: Request, session: Session = Depends(get_sess
             raise HTTPException(422, "each item needs name and lines")
     batch = orchestrator.create_batch(session, ctx, company, items, label=body.get("label", ""), actor=f"odoo:{p.label}")
     session.commit()
-    return {"batch_id": batch.id, "count": len(items), "state": "queued"}
+    docs = session.scalars(select(Document).where(Document.batch_id == batch.id).order_by(Document.created_at)).all()
+    return {"batch_id": batch.id, "count": len(items), "state": "queued",
+            "documents": [{"odoo_id": d.odoo_id, "document_id": d.id, "name": d.name, "state": d.state} for d in docs]}
 
 
 def _batch_dict(b: Batch, session: Session) -> dict:

@@ -12,7 +12,7 @@ implementation and describes production deployment.
 | Pipeline orchestrator | `connector/orchestrator.py` | Outbound/inbound flows, failure management |
 | State machine | `connector/state.py` | Pipeline diagram (posted → … → final) |
 | Validation engine | `connector/validation.py` | Data governance, reliability layer |
-| Mapping engine | `connector/mapping.py` | UoM → UnitCodes, tax/payment codes, partner profiles |
+| Mapping engine | `connector/mapping.py` | UoM → UnitCodes, tax/payment codes, partner profiles, discounts + document-level fees (spec fig. 1) |
 | Adapter framework | `connector/adapters/` | Multi-country routing without core changes |
 | Orchida transport | `connector/orchida_client.py` | OAuth2 + mTLS; simulator for demo |
 | Odoo client | `connector/odoo_client.py` | JSON-RPC write-back + draft vendor bills |
@@ -140,15 +140,34 @@ Install `odoo_addon/orchida_connector` (copy into your addons path, update apps 
 install "Orchida Odoo Connector — e-Invoicing"). Configure per company under
 **Settings → Accounting → Orchida e-Invoicing Connector**.
 
+**100% of operations are available inside Odoo** (spec requirement). The addon
+(v17.0.1.1.0) exposes every connector capability without leaving Odoo:
+
 - `account.move.action_post` override submits posted customer invoices/credit notes to the
-  connector with an 8 s timeout; **posting never fails or blocks** on connector errors
-  (state `connection_error` + chatter note + manual resend button).
+  connector; **posting never fails or blocks** on connector errors (state
+  `connection_error` + chatter note + manual resend button).
 - New fields on invoices: sync state statusbar, document/submission IDs, last error,
   e-invoice payment method; smart button opens the operations dashboard.
+- **Resend** (`action_orchida_resend`) and **Fix & Resend** wizard
+  (`orchida.resend.wizard`): the accountant corrects buyer VAT / payment method and
+  selectively resends — no duplicate records, no general-ledger impact.
+- **PDF** (`action_orchida_download_pdf`): fetches `GET /documents/{id}/pdf`, attaches it
+  to the invoice and downloads it.
+- **Batch** (`action_orchida_batch_send`, bound to the invoice list): select posted
+  invoices → "Send to Orchida (batch)" → `POST /documents/batch` (response maps each
+  `odoo_id` to its connector document).
+- **Tax report** wizard (`orchida.tax.report.wizard`, menu → Tax Report): period + CSV/JSON
+  → `GET /reports/tax`, attached and downloaded.
+- **Partner tax profile** wizard (`orchida.partner.wizard`, button on the partner):
+  resolves the company via `/me`, updates the profile and resends all the partner's
+  DLQ documents (spec figure 3).
+- **In-app rejection alerts**: a `mail.activity` is scheduled on the invoice when its
+  state becomes `rejected`/`dead_letter` (spec: in-app notification on rejection).
 - Inbound: the connector creates **draft vendor bills** via JSON-RPC (`account.move`
-  `in_invoice`, partner matched/created by VAT).
-- `orchida.sync.log` + menu **Accounting → Orchida e-Invoicing → Sync Log**.
-- Optional direct webhook receiver `/orchida/webhook` (HMAC verified).
+  `in_invoice`, partner matched/created by VAT) and attaches the original supplier
+  document (JSON) for legal retention.
+- `orchida.sync.log` + menu **Accounting → Orchida e-Invoicing → Sync Log / Tax Report**.
+- Optional direct webhook receiver `/orchida/webhook` (HMAC verified, replay-protected).
 
 ## 8. Configuration (env)
 

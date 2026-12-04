@@ -10,6 +10,14 @@
                         class="btn-secondary"
                         invisible="move_type not in ('out_invoice', 'out_refund') or orchida_sync_state not in ('rejected', 'dead_letter', 'connection_error')"
                         groups="orchida_connector.group_orchida_manager"/>
+                <button name="action_orchida_fix_resend" type="object" string="Orchida: Fix &amp; Resend"
+                        class="btn-primary"
+                        invisible="move_type not in ('out_invoice', 'out_refund') or orchida_sync_state not in ('rejected', 'dead_letter')"
+                        groups="orchida_connector.group_orchida_manager"/>
+                <button name="action_orchida_download_pdf" type="object" string="Orchida PDF"
+                        class="btn-secondary"
+                        invisible="not orchida_document_id"
+                        groups="orchida_connector.group_orchida_user"/>
                 <field name="orchida_sync_state" widget="statusbar"
                        statusbar_visible="queued,submitted,accepted"
                        invisible="move_type not in ('out_invoice', 'out_refund') or orchida_sync_state == 'not_sent'"/>

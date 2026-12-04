@@ -182,10 +182,26 @@ class JsonRpcOdooClient:
             })
             for l in bill.get("lines", [])
         ]
-        return self._execute(company, "account.move", "create", [{
+        move_id = self._execute(company, "account.move", "create", [{
             "move_type": "in_invoice",
             "partner_id": partner_id,
             "invoice_date": bill.get("issue_date"),
             "ref": bill.get("name", ""),
             "invoice_line_ids": lines,
         }])
+        # Archive the original supplier document on the bill (legal retention).
+        try:
+            import base64
+            import json as _json
+
+            self._execute(company, "ir.attachment", "create", [{
+                "name": "orchida_supplier_%s.json" % (bill.get("name") or move_id),
+                "type": "binary",
+                "datas": base64.b64encode(_json.dumps(bill, ensure_ascii=False).encode()).decode(),
+                "res_model": "account.move",
+                "res_id": move_id,
+                "mimetype": "application/json",
+            }])
+        except Exception:  # noqa: BLE001 — attachment is best-effort, bill creation must stand
+            log.warning("Could not attach original supplier document to bill %s", move_id, exc_info=True)
+        return move_id

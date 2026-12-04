@@ -3,7 +3,7 @@
     "summary": "Bi-directional e-invoicing integration with the Orchida tax platform "
                "(ETA / ZATCA / FTA / DGI / OTA). Automatic submission on posting, "
                "live status inside Odoo, draft vendor bills from supplier invoices.",
-    "version": "17.0.1.0.0",
+    "version": "17.0.1.1.0",
     "category": "Accounting/Accounting",
     "author": "Orchida Soft",
     "website": "https://orchidatax.com",
@@ -13,7 +13,9 @@
     "data": [
         "security/orchida_security.xml",
         "security/ir.model.access.csv",
+        "wizards/orchida_wizard_views.xml",
         "views/account_move_views.xml",
+        "views/res_partner_views.xml",
         "views/orchida_sync_log_views.xml",
         "views/res_config_settings_views.xml",
     ],

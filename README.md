@@ -22,7 +22,7 @@ lifecycle inside Odoo — for Egypt (ETA), UAE (FTA), KSA (ZATCA), Morocco (DGI)
 **المزايا المنفذة:**
 - إرسال آلي مؤتمت عند الترحيل + لوحة مراقبة شاملة داخل Odoo (وحدة إضافية) ولوحة عمليات مستقلة.
 - محرك تحقق ذكي (JSON-Schema + قواعد أعمال) قبل مغادرة المستند لـ Odoo.
-- محرك تعيين: وحدات القياس ← UnitCodes قياسية (EA/KGM/…)، الفئات الضريبية، طرق الدفع — قابل للتخصيص لكل شركة.
+- محرك تعيين: وحدات القياس ← UnitCodes قياسية (EA/KGM/…)، الفئات الضريبية، طرق الدفع، الخصومات والرسوم على مستوى المستند (شكل 1) — قابل للتخصيص لكل شركة.
 - بنية مهائئات (Adapter Framework): مصر JSON، الخليج والمغرب UBL 2.1 XML — إضافة دولة دون مساس بالكود الأساسي.
 - إعادة محاولة بأسّية (Exponential Backoff)، قوائم رسائل ميتة (DLQ) بسبب الرفض الدقيق، إعادة إرسال انتقائي دون تكرار السجلات.
 - سجل تدقيق شامل (كل تحديث ومَن قام به)، أرشفة قانونية مشفّرة موقّعة (ECDSA P-256).
@@ -54,9 +54,10 @@ backoff retries, dead-letter exhaustion, selective resend, and inbound vendor bi
 | `connector/` | The connector service (FastAPI + SQLAlchemy + durable queue + workers) |
 | `connector/adapters/` | Adapter framework: `eta_eg` (JSON), `zatca_sa`, `fta_ae`, `dgi_ma`, `ota_om` (UBL 2.1 XML) |
 | `connector/web/` | Bilingual operational dashboard (no build step) |
-| `odoo_addon/orchida_connector/` | Odoo 17 addon: posting hook, sync fields, webhook receiver, views, RBAC |
-| `tests/` | 56 tests: state machine, validation, mapping, retry/DLQ, webhooks, adapters, security, isolation, API |
+| `odoo_addon/orchida_connector/` | Odoo 17 addon — **100% of ops inside Odoo**: posting hook, sync status, resend + fix wizard, PDF download, batch send, tax report, partner tax-profile wizard, rejection activities, webhook receiver, RBAC |
+| `tests/` | 92 tests: pipeline, validation, mapping, retry/DLQ, webhooks, adapters, security, isolation, API, Redis broker, idempotency, fees, PDF, metrics |
 | `docs/ARCHITECTURE.md` | Architecture, production deployment (Redis/RabbitMQ, mTLS, OAuth2), API reference |
+| `docs/REVIEW.md` | Comprehensive bilingual review + 100% spec-coverage matrix + live-site verification |
 | `docs/spec-orchida-connector.pdf` | Original product specification (Arabic) |
 
 ## Architecture (spec → implementation)
