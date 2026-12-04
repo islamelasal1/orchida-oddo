@@ -28,6 +28,20 @@ AE_SPEC = {
     "country_code": "AE", "tax_registration_number": "100234567800003", "currency": "AED",
     "cert_days": 300,
 }
+SA_SPEC = {
+    "code": "TEST-SA", "name": "Test SA", "legal_name": "Test SA Co",
+    "country_code": "SA", "tax_registration_number": "300125478900003", "currency": "SAR",
+    "cert_days": 300,
+    # ZATCA national address (KSA-3): 4-digit building/plot, 5-digit postal.
+    "street": "King Fahd Road", "building_number": "2322", "district": "Olaya",
+    "city": "Riyadh", "region": "Riyadh Region", "postal_code": "12333",
+    "plot_identification": "2322",
+}
+MA_SPEC = {
+    "code": "TEST-MA", "name": "Test MA", "legal_name": "Test MA SARL",
+    "country_code": "MA", "tax_registration_number": "12345678", "currency": "MAD",
+    "cert_days": 300,
+}
 
 
 def make_settings(tmp_path, **kw):
@@ -64,6 +78,22 @@ def company(env):
 def company_ae(env):
     with env.sessions() as s:
         c, key = provision_company(s, AE_SPEC)
+        s.commit()
+        return {"id": c.id, "key": key, "code": c.code}
+
+
+@pytest.fixture
+def company_sa(env):
+    with env.sessions() as s:
+        c, key = provision_company(s, SA_SPEC)
+        s.commit()
+        return {"id": c.id, "key": key, "code": c.code}
+
+
+@pytest.fixture
+def company_ma(env):
+    with env.sessions() as s:
+        c, key = provision_company(s, MA_SPEC)
         s.commit()
         return {"id": c.id, "key": key, "code": c.code}
 

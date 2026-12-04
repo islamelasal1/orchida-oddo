@@ -45,7 +45,7 @@ backoff retries, dead-letter exhaustion, selective resend, and inbound vendor bi
 
 - Dashboard admin token (demo): `orchida-admin-demo`
 - Simulation buttons on the Overview page; per-company integration keys on the Companies page.
-- Run tests: `python3 -m pytest tests/ -q` (105 tests).
+- Run tests: `python3 -m pytest tests/ -q` (126 tests).
 - Real Odoo 17 E2E: `python3 scripts/odoo_e2e.py --eg-key <KEY>` (see below).
 
 ## What's inside
@@ -56,7 +56,8 @@ backoff retries, dead-letter exhaustion, selective resend, and inbound vendor bi
 | `connector/adapters/` | Adapter framework: `eta_eg` (JSON), `zatca_sa`, `fta_ae`, `dgi_ma`, `ota_om` (UBL 2.1 XML) |
 | `connector/web/` | Bilingual operational dashboard (no build step) |
 | `odoo_addon/orchida_connector/` | Odoo 17 addon — **100% of ops inside Odoo**: posting hook, sync status, resend + fix wizard, PDF download, batch send, tax report, partner tax-profile wizard, rejection activities, webhook receiver, RBAC |
-| `tests/` | 105 tests: pipeline, validation, mapping, retry/DLQ, webhooks, adapters, security, isolation, API, Redis/RabbitMQ brokers, idempotency, fees, PDF, metrics, **production transport contracts (real HTTP server)**, **archive export CLI** |
+| `tests/` | 126 tests: pipeline, validation, mapping, retry/DLQ, webhooks, adapters, security, isolation, API, Redis/RabbitMQ brokers, idempotency, fees, PDF, metrics, **production transport contracts (real HTTP server)**, **archive export CLI**, **research-backed compliance audit (ETA/ZATCA/PINT-AE/DGI/OTA codes, ICE, retention, legacy migration, authority rules)** |
+| `docs/AUDIT.md` | Round-7 research-backed compliance audit vs the five authorities' official specs + Orchida platform (bilingual, with sources) |
 | `scripts/odoo_e2e.py` | Reproducible **real Odoo 17** end-to-end: outbound invoice → accepted → PDF back; signed webhook → state; inbound vendor bill |
 | `scripts/archive_export.py` | Legal archive export/verify CLI (decrypt + verify ECDSA, tar.gz + manifest, 7-year retention) |
 | `docs/ARCHITECTURE.md` | Architecture, production deployment (Redis/RabbitMQ, mTLS, OAuth2), API reference, real Odoo 17 E2E |

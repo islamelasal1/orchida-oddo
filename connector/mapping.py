@@ -33,14 +33,21 @@ DEFAULT_UOM: dict[str, tuple[str, str]] = {
 
 # Tax category keys (Odoo semantic tags) -> country code + rate
 TAX_CODES: dict[str, dict[str, tuple[str, float, str]]] = {
+    # Egypt ETA: a single VAT type T1 carries the standard rate AND the
+    # zero/exempt/non-taxable/free-zone cases via subTypes (V001..V004).
+    # T4 = withholding tax (WHT), T5/T6 = stamping tax — NOT exemption codes.
+    # Verified against sdk.invoicing.eta.gov.eg/codes/tax-types/.
     "EG": {
         "standard_vat": ("T1", 14.0, "ضريبة القيمة المضافة"),
         "table_percentage": ("T2", 5.0, "ضريبة جدول (نسبية)"),
         "table_fixed": ("T3", 0.0, "ضريبة جدول (ثابتة)"),
-        "non_taxable": ("T4", 0.0, "غير خاضعة"),
-        "free_zone": ("T5", 0.0, "مناطق حرة"),
-        "exempt": ("T6", 0.0, "إعفاء"),
-        "zero": ("Z1", 0.0, "نسبة صفرية"),
+        "non_taxable": ("T1", 0.0, "غير خاضعة (T1/V004)"),
+        "free_zone": ("T1", 0.0, "مناطق حرة (T1/V002)"),
+        "exempt": ("T1", 0.0, "إعفاء (T1/V003)"),
+        "zero": ("T1", 0.0, "نسبة صفرية / تصدير (T1/V001)"),
+        "withholding": ("T4", 1.0, "خصم تحت حساب الضريبة"),
+        "stamp_percentage": ("T5", 0.0, "ضريبة دمغة (نسبية)"),
+        "stamp_fixed": ("T6", 0.0, "ضريبة دمغة (ثابتة)"),
     },
     "SA": {
         "standard_vat": ("S", 15.0, "Standard rated"),
@@ -48,19 +55,25 @@ TAX_CODES: dict[str, dict[str, tuple[str, float, str]]] = {
         "exempt": ("E", 0.0, "Exempt"),
         "non_taxable": ("O", 0.0, "Out of scope"),
     },
+    # UAE PINT AE tax category codes: S/Z/E/AE (reverse charge)/O/N (margin).
+    # Verified against the MoF PINT AE data dictionary (BR-AE tax category rules).
     "AE": {
         "standard_vat": ("S", 5.0, "Standard rated"),
         "zero": ("Z", 0.0, "Zero rated"),
         "exempt": ("E", 0.0, "Exempt"),
         "non_taxable": ("O", 0.0, "Out of scope"),
-        "reverse_charge": ("RC", 5.0, "Reverse charge"),
+        "reverse_charge": ("AE", 5.0, "Reverse charge"),
+        "margin": ("N", 0.0, "Margin scheme"),
     },
+    # Morocco UBL uses UNCL5305 tax category codes (S/Z/E/O), not local TVA
+    # labels — the rate distinguishes 20% from 10%. Guidance-only until the
+    # DGI implementing decree publishes the national profile.
     "MA": {
-        "standard_vat": ("TVA20", 20.0, "TVA 20%"),
-        "reduced_10": ("TVA10", 10.0, "TVA 10%"),
-        "zero": ("TVA0", 0.0, "Exonéré"),
-        "exempt": ("EXON", 0.0, "Hors champ"),
-        "non_taxable": ("EXON", 0.0, "Hors champ"),
+        "standard_vat": ("S", 20.0, "TVA 20%"),
+        "reduced_10": ("S", 10.0, "TVA 10%"),
+        "zero": ("Z", 0.0, "Taux zéro / export"),
+        "exempt": ("E", 0.0, "Exonéré"),
+        "non_taxable": ("O", 0.0, "Hors champ"),
     },
     "OM": {
         "standard_vat": ("S", 5.0, "Standard rated"),
@@ -80,7 +93,8 @@ PAYMENT_CODES: dict[str, dict[str, tuple[str, str]]] = {
     },
     "SA": {"cash": ("10", "Cash"), "credit": ("30", "Credit"), "bank_transfer": ("42", "Bank transfer"), "card": ("48", "Card"), "cheque": ("20", "Cheque")},
     "AE": {"cash": ("10", "Cash"), "credit": ("30", "Credit"), "bank_transfer": ("42", "Bank transfer"), "card": ("48", "Card"), "cheque": ("20", "Cheque")},
-    "MA": {"cash": ("01", "Espèces"), "credit": ("02", "Crédit"), "bank_transfer": ("03", "Virement"), "card": ("04", "Carte"), "cheque": ("05", "Chèque")},
+    # UNCL4461 payment means codes (same subset as SA/AE/OM UBL profiles).
+    "MA": {"cash": ("10", "Espèces"), "credit": ("30", "Crédit"), "bank_transfer": ("42", "Virement"), "card": ("48", "Carte"), "cheque": ("20", "Chèque")},
     "OM": {"cash": ("10", "Cash"), "credit": ("30", "Credit"), "bank_transfer": ("42", "Bank transfer"), "card": ("48", "Card"), "cheque": ("20", "Cheque")},
 }
 
@@ -133,6 +147,86 @@ def tax_rate(country: str, tax_key: str) -> float:
     table = TAX_CODES.get(country, TAX_CODES["EG"])
     entry = table.get(tax_key)
     return entry[1] if entry else 0.0
+
+
+# Egypt ETA tax subTypes (the exemption/rate qualifier within a tax type).
+# V009 = General Item sales (standard 14%); V001 = Export (zero); V002 = free
+# areas; V003 = exempt; V004 = non-taxable. Table taxes use Tbl01/Tbl02.
+# Source: sdk.invoicing.eta.gov.eg/codes/tax-types/.
+EG_TAX_SUBTYPE: dict[str, str] = {
+    "standard_vat": "V009",
+    "zero": "V001",
+    "free_zone": "V002",
+    "exempt": "V003",
+    "non_taxable": "V004",
+    "table_percentage": "Tbl01",
+    "table_fixed": "Tbl02",
+    "withholding": "W004",
+    "stamp_percentage": "ST01",
+    "stamp_fixed": "ST02",
+}
+
+
+def tax_subtype(country: str, tax_key: str) -> str:
+    """Authority subType for a semantic tax key (Egypt only for now)."""
+    if country == "EG":
+        return EG_TAX_SUBTYPE.get(tax_key, "V009")
+    return ""
+
+
+# Legal minimum archive retention per jurisdiction (years). The connector keeps
+# the signed envelope at least this long; the global default can extend it.
+#   Morocco DGI: 10 years (Art. 211 CGI). Oman OTA: 10 years (movable property).
+#   Egypt/UAE/KSA: covered by the 7-year default (exceeds their 5–6y minima).
+RETENTION_YEARS: dict[str, int] = {"MA": 10, "OM": 10}
+
+
+def retention_years(country: str, default: int = 7) -> int:
+    return max(default, RETENTION_YEARS.get(country, 0))
+
+
+def correct_legacy_codes(session: Session) -> int:
+    """Correct legacy default mapping codes on existing companies (idempotent).
+
+    Earlier releases seeded EG exemption keys to T4/T5/T6/Z1, AE reverse charge
+    to RC, and MA local TVA labels / 01–05 payment codes. The authority-correct
+    codes are T1 (EG exemptions, subType differentiates), AE (UAE reverse
+    charge) and UNCL5305/UNCL4461 for MA UBL. Only rows still holding the old
+    default are touched, so genuine custom mappings are preserved.
+    """
+    from .models import Company
+
+    legacy = {
+        "EG": {"tax": {"non_taxable": ("T4", "T1"), "free_zone": ("T5", "T1"),
+                       "exempt": ("T6", "T1"), "zero": ("Z1", "T1")}},
+        "AE": {"tax": {"reverse_charge": ("RC", "AE")}},
+        "MA": {
+            "tax": {"standard_vat": ("TVA20", "S"), "reduced_10": ("TVA10", "S"),
+                    "zero": ("TVA0", "Z"), "exempt": ("EXON", "E"), "non_taxable": ("EXON", "O")},
+            "payment": {"cash": ("01", "10"), "credit": ("02", "30"),
+                        "bank_transfer": ("03", "42"), "card": ("04", "48"), "cheque": ("05", "20")},
+        },
+    }
+    fixes = 0
+    for company in session.scalars(select(Company)):
+        country_fixes = legacy.get(company.country_code)
+        if not country_fixes:
+            continue
+        for kind, sources in country_fixes.items():
+            for source, (old, new) in sources.items():
+                rule = session.scalar(
+                    select(MappingRule).where(
+                        MappingRule.company_id == company.id,
+                        MappingRule.kind == kind,
+                        MappingRule.source == source,
+                        MappingRule.target == old,
+                    )
+                )
+                if rule:
+                    rule.target = new
+                    fixes += 1
+    session.flush()
+    return fixes
 
 
 def dump(session: Session, company_id: int) -> dict[str, list[dict]]:

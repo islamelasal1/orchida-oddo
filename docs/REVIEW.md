@@ -2,7 +2,8 @@
 ## Comprehensive Review & 100% Spec Coverage
 
 تاريخ المراجعة: 2026-12-04 · الفرع: `arena/6fb7e539-orchida-odoo` · الحالة: **مكتمل 100%**
-الاختبارات: **96 ناجحاً** · الواجهة: **13 شاشة + 6 مسارات تفاعلية مفحوصة آلياً** · السيرفر الحي: منفذ 8000.
+الاختبارات: **126 ناجحاً** · الواجهة: **13 شاشة + 6 مسارات تفاعلية مفحوصة آلياً** · السيرفر الحي: منفذ 8000.
+التدقيق البحثي للجولة 7 مقابل المواصفات الرسمية: انظر **[AUDIT.md](AUDIT.md)**.
 
 ---
 
@@ -198,10 +199,10 @@ notifications · companies · odoo · audit · roadmap
 
 ---
 
-## 7. الاختبارات | Test inventory (105 passing)
+## 7. الاختبارات | Test inventory (126 passing)
 
 ```
-python3 -m pytest tests/        # 105 passed
+python3 -m pytest tests/        # 126 passed
 ```
 تغطي: خط الأنابيب الصادر/الوارد، التحقق والقواعد، التعيين، المهائئات الخمس + UBL،
 التوقيع والأرشفة، الأمان وRBAC وعزل الشركات، webhooks HMAC، إعادة المحاولة وDLQ
@@ -209,6 +210,15 @@ python3 -m pytest tests/        # 105 passed
 Idempotency وإصلاح الملفات وPDF والمقاييس، والرسوم، ووسيط RabbitMQ (عميل pika وهمي)،
 **اختبارات عقد النقل الإنتاجي** (OAuth2/mTLS/JSON-RPC مقابل خادم HTTP حقيقي —
 `test_transport_http.py`، 8 اختبارات) و**أداة تصدير/تحقق الأرشيف** (`test_archive_export.py`).
+
+**الجولة 7 — التدقيق البحثي (`test_compliance_audit.py`، 13 اختبارًا + 4 في
+`test_adapters.py`):** أكواد الضرائب المصرية T1 وأنماط V001–V009، الإعفاء T1/V003،
+الضريبة العكسية الإماراتية AE وفئة الهامش N، صيغة ICE ومفتاح Mod-97 الإرشادي،
+الاحتفاظ لكل دولة (MA/OM عشر سنوات)، ترحيل الأكواد القديمة EG/MA، قواعد
+`sa_note_reference`/`sa_note_reason`/`om_issue_window`/`eg_fx_rate`، بنية ZATCA
+(388/ICV/PIH/QR، خانة XAdES، العنوان الوطني، TaxTotal للبند، إشعار دائن 381 +
+BillingReference + InstructionNote)، العملة الأجنبية المصرية وخصم البنود، وأكواد
+المغرب UNCL5305/UNCL4461. التفاصيل والمصادر في **[AUDIT.md](AUDIT.md)**.
 
 **بالإضافة إلى ذلك: E2E على Odoo 17 حقيقي** (انظر §10) — ثلاثة مسارات كاملة
 (صادر/وارد webhook/فاتورة مورّد) نُفّذت ونجحت على خادم Odoo 17 فعلي، وكشفت وأصلحت

@@ -70,6 +70,7 @@ const I18N = {
     add_company: 'إضافة شركة — معالج التهيئة', wiz_step1: 'الدولة', wiz_step2: 'بيانات المنشأة', wiz_step3: 'التفعيل',
     wiz_choose: 'اختر الدولة — قالب إعداد جاهز لكل هيئة', wiz_next: 'التالي', wiz_back: 'رجوع', wiz_create: 'إنشاء وتفعيل',
     wiz_code: 'كود الشركة', wiz_name: 'اسم الشركة', wiz_tin: 'الرقم الضريبي', wiz_email: 'بريد التنبيهات', wiz_phone: 'هاتف التنبيهات (SMS)',
+    wiz_address: 'العنوان الوطني (مطلوب لهيئة الزكاة السعودية، وهيئة الضرائب المصرية)', wiz_street: 'الشارع', wiz_building: 'رقم المبنى', wiz_district: 'الحي / المنطقة', wiz_city: 'المدينة', wiz_region: 'المحافظة / الإمارة', wiz_postal: 'الرمز البريدي', wiz_plot: 'رقم القطعة',
     wiz_success: 'تم التفعيل! انسخ المفاتيح الآن — تُعرض مرة واحدة', wiz_webhook_secret: 'سر Webhook (لإعدادات Odoo)',
     wiz_next_steps: 'الخطوات التالية', wiz_done: 'تم', notif_channels: 'قنوات التنبيه', edit_channels: 'تعديل القنوات',
     tab_validation: 'قواعد التحقق', validation_hint: 'قواعد مرنة قابلة للتخصيص لكل شركة ونوع مستند — دون تعديل الكود',
@@ -152,6 +153,7 @@ const I18N = {
     add_company: 'Add company — setup wizard', wiz_step1: 'Country', wiz_step2: 'Company data', wiz_step3: 'Activation',
     wiz_choose: 'Choose a country — a prebuilt template per authority', wiz_next: 'Next', wiz_back: 'Back', wiz_create: 'Create & activate',
     wiz_code: 'Company code', wiz_name: 'Company name', wiz_tin: 'Tax registration number', wiz_email: 'Alert email', wiz_phone: 'Alert phone (SMS)',
+    wiz_address: 'National address (required by ZATCA / ETA)', wiz_street: 'Street', wiz_building: 'Building number', wiz_district: 'District', wiz_city: 'City', wiz_region: 'Governorate / province', wiz_postal: 'Postal code', wiz_plot: 'Plot identification',
     wiz_success: 'Activated! Copy the keys now — shown only once', wiz_webhook_secret: 'Webhook secret (for Odoo settings)',
     wiz_next_steps: 'Next steps', wiz_done: 'Done', notif_channels: 'Alert channels', edit_channels: 'Edit channels',
     tab_validation: 'Validation rules', validation_hint: 'Flexible per-company, per-document-type rules — no code changes',
@@ -745,6 +747,18 @@ function renderWizard() {
       <label>${t('wiz_tin')} <span class="muted small">(${esc(LANG === 'ar' ? tp.tin_help_ar : tp.tin_help_en)})</span></label><input id="wiz-tin" placeholder="${esc(tp.tin_example || '')}" dir="ltr">
       <label>${t('wiz_email')}</label><input id="wiz-email" type="email" placeholder="finance@company.com" dir="ltr">
       <label>${t('wiz_phone')}</label><input id="wiz-phone" placeholder="+20…" dir="ltr">
+      <div class="small muted" style="margin:10px 0 4px;font-weight:700">${t('wiz_address')}</div>
+      <label>${t('wiz_street')}</label><input id="wiz-street">
+      <div style="display:flex;gap:8px">
+        <div style="flex:1"><label>${t('wiz_building')}</label><input id="wiz-building" dir="ltr"></div>
+        <div style="flex:1"><label>${t('wiz_plot')}</label><input id="wiz-plot" dir="ltr"></div>
+      </div>
+      <label>${t('wiz_district')}</label><input id="wiz-district">
+      <div style="display:flex;gap:8px">
+        <div style="flex:1"><label>${t('wiz_city')}</label><input id="wiz-city"></div>
+        <div style="flex:1"><label>${t('wiz_region')}</label><input id="wiz-region"></div>
+      </div>
+      <label>${t('wiz_postal')}</label><input id="wiz-postal" dir="ltr">
     </div>
     <div style="display:flex;gap:8px;margin-top:14px">
       <button class="btn" onclick="S.wizard.step=1;renderWizard()">→ ${t('wiz_back')}</button>
@@ -770,6 +784,13 @@ async function wizardCreate() {
     tax_registration_number: $('#wiz-tin').value.trim(),
     alert_email: $('#wiz-email').value.trim(),
     alert_phone: $('#wiz-phone').value.trim(),
+    street: $('#wiz-street').value.trim(),
+    building_number: $('#wiz-building').value.trim(),
+    plot_identification: $('#wiz-plot').value.trim(),
+    district: $('#wiz-district').value.trim(),
+    city: $('#wiz-city').value.trim(),
+    region: $('#wiz-region').value.trim(),
+    postal_code: $('#wiz-postal').value.trim(),
   };
   if (!body.code || !body.name || !body.tax_registration_number) { toast(t('wiz_code') + ' / ' + t('wiz_name') + ' / ' + t('wiz_tin'), true); return; }
   try {

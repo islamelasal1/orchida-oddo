@@ -258,7 +258,11 @@ Real Odoo 17 compatibility bugs this surfaced and fixed:
 - **Flexible validation**: per-company `validation_overrides` supports `disabled_rules`,
   numeric thresholds, and `per_type` scoping (e.g. relax buyer-TIN for credit notes).
   The rule catalog is exposed at `GET /validation/rules`; structural schema checks
-  cannot be disabled.
+  cannot be disabled. Round 7 added four disableable authority rules:
+  `sa_note_reference` (BR-KSA-56), `sa_note_reason` (KSA-10), `om_issue_window`
+  (15-day supply→issue), `eg_fx_rate` (foreign-currency EGP rate). Validation
+  failures route to the DLQ (never leave the connector, attempts=0) with a
+  `validation_failed` audit event carrying the issue codes/messages.
 
 ## 10. Demo simulators
 
@@ -346,3 +350,28 @@ against a real `ThreadingHTTPServer` gateway — not mocks of our own client:
   draft vendor bill with partner-by-VAT (existing id 42 / created id 43) + attachment.
   The gateway mirrors real Odoo 17 conventions (trailing kwargs dict; `create` returns
   `[id]`) so the tests catch the kwargs-separation and list-unwrap regressions.
+
+## 15. Country compliance (round-7 research audit)
+
+Each adapter emits the authority-correct envelope; the full audit with sources is in
+[`AUDIT.md`](AUDIT.md). Summary of the verified profiles:
+
+| Country | Format | Key correctness points |
+|---|---|---|
+| EG (ETA) | JSON | `unitType` (Rec-20), tax **T1** + subType V009/V001/V002/V003/V004, T4 WHT / T5–T6 stamp, nested issuer/receiver `address`, payment `terms`, gross `totalSalesAmount`, `totalItemsDiscountAmount`, foreign-currency `amountSold`/`amountEGP`/`currencyExchangeRate`, delivery weights |
+| SA (ZATCA) | UBL 2.1 | **388** + `@name` 0100000/0200000, UUID/IssueTime, ICV/PIH (genesis BR-KSA-26)/QR refs, `UBLExtensions` XAdES slot, national address (KSA-3/4), per-line `TaxTotal`, `InvoicePeriod` supply date; credit note **381** + `BillingReference` (BR-KSA-56) + `PaymentMeans/InstructionNote` code 10 (KSA-10) |
+| AE (FTA) | UBL 2.1 | PINT AE `urn:peppol:pint:billing-1@ae-1` + `urn:peppol:bis:billing`, EndpointID **0235**+TIN10, `TaxCurrencyCode` AED, categories S/Z/E/**AE**/O/**N**, type 380 |
+| MA (DGI) | UBL 2.1 | EN 16931 base, party scheme **ICE**, IF(8)/ICE(15) pattern, advisory Mod-97 `ice_checksum_valid`, **UNCL5305** S/Z/E/O + **UNCL4461** payment codes, 10-year retention |
+| OM (OTA) | UBL 2.1 | PINT OM `…@om-1`, UUID, 15-day issue window rule, QR-for-simplified guidance, 10-year retention |
+
+- **Company national address**: `street/building_number/district/city/region/postal_code/
+  plot_identification` columns, collected by the setup wizard + `POST /setup/company`,
+  used by the ETA issuer address and the ZATCA seller/buyer national address.
+- **Legacy-code migration**: `mapping.correct_legacy_codes` runs idempotently at startup
+  (after `ensure_columns`) to repair pre-fix seeded rows (EG T4/T5/T6/Z1→T1, AE RC→AE,
+  MA TVA*/EXON→UNCL5305 and 01–05→UNCL4461) without touching custom mappings.
+- **Per-country retention**: `mapping.retention_years` (MA/OM 10, others 7, never below
+  the configured default) is recorded on each `Archive` row.
+- **Division of responsibility**: the connector produces the sign-ready legal envelope;
+  Orchida performs the final cryptographic stamp (CAdES-BES / CSID ECDSA secp256k1 / QR
+  TLV) and clearance/reporting. ICV/PIH/UUID/QR chain inputs are accepted per EGS unit.

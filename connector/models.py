@@ -39,6 +39,16 @@ class Company(Base):
     adapter_key: Mapped[str] = mapped_column(String(32), default="eta_eg")
     branch: Mapped[str] = mapped_column(String(60), default="0")
 
+    # National address (ZATCA KSA-3 seller address / ETA issuer.address).
+    # Optional elsewhere; provisioning and the setup wizard collect them.
+    street: Mapped[str] = mapped_column(String(200), default="")
+    building_number: Mapped[str] = mapped_column(String(20), default="")
+    district: Mapped[str] = mapped_column(String(120), default="")
+    city: Mapped[str] = mapped_column(String(120), default="")
+    region: Mapped[str] = mapped_column(String(120), default="")  # governate / province
+    postal_code: Mapped[str] = mapped_column(String(20), default="")
+    plot_identification: Mapped[str] = mapped_column(String(20), default="")
+
     # Signing identity (private key encrypted at rest)
     signing_key_encrypted: Mapped[str] = mapped_column(Text, default="")
     public_key_pem: Mapped[str] = mapped_column(Text, default="")

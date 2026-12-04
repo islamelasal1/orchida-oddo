@@ -96,6 +96,24 @@ def normalize(company: Company, payload: dict) -> tuple[dict, dict]:
         "currency": payload.get("currency", company.currency),
         "payment_method": payload.get("payment_method", "credit"),
         "purchase_order": payload.get("purchase_order", ""),
+        # ZATCA chain inputs — managed per EGS unit by the Orchida ZATCA module
+        # (ICV counter, PIH chain, signed QR); carried through when supplied.
+        "uuid": payload.get("uuid", ""),
+        "issue_time": payload.get("issue_time", ""),
+        "icv": payload.get("icv"),
+        "pih": payload.get("pih", ""),
+        "transaction_code": payload.get("transaction_code", ""),
+        "qr_tlv": payload.get("qr_tlv", ""),
+        # Credit/debit note linkage (BR-KSA-56) + issuance reason (KSA-10).
+        "original_invoice": payload.get("original_invoice", ""),
+        "original_uuid": payload.get("original_uuid", ""),
+        "reason": payload.get("reason", ""),
+        # Supply/delivery data (OM 15-day issue window; ETA delivery weights).
+        "delivery_date": payload.get("delivery_date", ""),
+        "gross_weight": payload.get("gross_weight"),
+        "net_weight": payload.get("net_weight"),
+        # ETA foreign-currency invoices require the EGP exchange rate.
+        "currency_exchange_rate": payload.get("currency_exchange_rate"),
         "partner": {
             "odoo_id": partner.get("odoo_id"),
             "name": partner.get("name", ""),
@@ -103,6 +121,13 @@ def normalize(company: Company, payload: dict) -> tuple[dict, dict]:
             "type": partner.get("type", "business"),
             "country": partner.get("country", company.country_code),
             "address": partner.get("address", ""),
+            # Structured national address (ZATCA buyer address / ETA receiver).
+            "street": partner.get("street", ""),
+            "building_number": partner.get("building_number", ""),
+            "district": partner.get("district", ""),
+            "city": partner.get("city", ""),
+            "region": partner.get("region", ""),
+            "postal_code": partner.get("postal_code", ""),
         },
         "lines": lines,
         # Odoo sends authoritative totals; recompute when absent.
@@ -389,7 +414,8 @@ def _process_outbound(session: Session, job: Job, doc: Document, company: Compan
     session.add(Archive(
         document_id=doc.id, format=adapter.format, content_encrypted=encrypt_text(envelope),
         signature_b64=signature, signer_fingerprint=key_fingerprint(company.public_key_pem),
-        retention_years=ctx.settings.archive_retention_years,
+        # Legal minimum per jurisdiction (e.g. Morocco/Oman 10y) overrides the default.
+        retention_years=mapping.retention_years(company.country_code, ctx.settings.archive_retention_years),
     ))
     _move(session, ctx, company, doc, DocState.SIGNED, worker, action="signed",
           detail={"format": adapter.format, "authority": adapter.authority, "fingerprint": key_fingerprint(company.public_key_pem)})

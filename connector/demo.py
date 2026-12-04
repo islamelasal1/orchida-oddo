@@ -26,18 +26,26 @@ COMPANIES = [
         "code": "ORCH-EG", "name": "أوركيديا للتجارة والتوزيع", "legal_name": "Orchida Trading & Distribution S.A.E",
         "country_code": "EG", "tax_registration_number": "300125478912", "currency": "EGP",
         "activity_code": "4620", "branch": "0", "cert_days": 220,
+        "street": "شارع التسعين الشمالي", "building_number": "125", "district": "التجمع الخامس",
+        "city": "القاهرة الجديدة", "region": "القاهرة", "postal_code": "11835",
         "alert_email": "finance@orchida-eg.example", "alert_phone": "+201001234567",
     },
     {
         "code": "ORCH-AE", "name": "Orchida Trading FZ-LLC — Dubai", "legal_name": "Orchida Trading FZ-LLC",
         "country_code": "AE", "tax_registration_number": "100234567800003", "currency": "AED",
         "activity_code": "5190", "branch": "0", "cert_days": 21,  # expiring soon -> dashboard alert
+        "street": "Sheikh Zayed Road", "building_number": "42", "district": "DIFC",
+        "city": "Dubai", "region": "Dubai", "postal_code": "00000",
         "alert_email": "tax@orchida-ae.example", "alert_phone": "+971501234567",
     },
     {
         "code": "ORCH-SA", "name": "شركة أوركيديا الرياض", "legal_name": "Orchida Riyadh Co.",
         "country_code": "SA", "tax_registration_number": "310123456700003", "currency": "SAR",
         "activity_code": "4711", "branch": "0", "cert_days": 320,
+        # ZATCA national address: 4-digit building, 4-digit plot, 5-digit postal.
+        "street": "طريق الملك فهد", "building_number": "2322", "district": "العليا",
+        "city": "الرياض", "region": "منطقة الرياض", "postal_code": "12333",
+        "plot_identification": "2322",
         "alert_email": "vat@orchida-sa.example", "alert_phone": "+966501234567",
     },
 ]
@@ -55,8 +63,12 @@ PARTNERS = {
         {"odoo_id": 23, "name": "Desert Star Hospitality", "vat": "100321654900003", "type": "business", "address": "Dubai — JBR"},
     ],
     "SA": [
-        {"odoo_id": 31, "name": "شركة نجد للمقاولات", "vat": "300987654300003", "type": "business", "address": "الرياض — العليا"},
-        {"odoo_id": 32, "name": "مؤسسة البحر الأحمر التجارية", "vat": "300456123700003", "type": "business", "address": "جدة — الروضة"},
+        {"odoo_id": 31, "name": "شركة نجد للمقاولات", "vat": "300987654300003", "type": "business", "address": "الرياض — العليا",
+         "street": "شارع العليا العام", "building_number": "1450", "district": "العليا", "city": "الرياض",
+         "region": "منطقة الرياض", "postal_code": "12211"},
+        {"odoo_id": 32, "name": "مؤسسة البحر الأحمر التجارية", "vat": "300456123700003", "type": "business", "address": "جدة — الروضة",
+         "street": "شارع الأمير سلطان", "building_number": "3080", "district": "الروضة", "city": "جدة",
+         "region": "منطقة مكة المكرمة", "postal_code": "23434"},
     ],
 }
 
@@ -93,6 +105,10 @@ def provision_company(session: Session, spec: dict) -> tuple[Company, str]:
         country_code=country, tax_registration_number=spec["tax_registration_number"],
         currency=spec.get("currency", adapter.currency), adapter_key=adapter.key,
         activity_code=spec.get("activity_code", "4620"), branch=spec.get("branch", "0"),
+        street=spec.get("street", ""), building_number=spec.get("building_number", ""),
+        district=spec.get("district", ""), city=spec.get("city", ""),
+        region=spec.get("region", ""), postal_code=spec.get("postal_code", ""),
+        plot_identification=spec.get("plot_identification", ""),
         signing_key_encrypted=priv, public_key_pem=pub,
         cert_expires_at=date.today() + timedelta(days=spec.get("cert_days", 365)),
         webhook_secret=encrypt_text(secrets.token_urlsafe(32)),
@@ -198,6 +214,11 @@ def generate_invoice(session: Session, ctx, company: Company, scenario: str = "o
         "lines": lines,
         "simulate": scenario,
     }
+    if is_credit:
+        # Credit notes carry the issuance reason (KSA-10) and the original
+        # invoice reference (BR-KSA-56 / EN 16931 BillingReference).
+        payload["reason"] = "رد سلع / تعديل التوريد بعد الإصدار"
+        payload["original_invoice"] = f"INV/{date.today().year}/{max(seq, 1):05d}"
     # Occasional document-level fees (spec figure 1) so the feature is visible live.
     if not is_credit and scenario != "invalid" and rng.random() < 0.25:
         payload["fees"] = [rng.choice([

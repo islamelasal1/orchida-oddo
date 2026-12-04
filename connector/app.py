@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from . import orchestrator, webhooks
+from . import mapping, orchestrator, webhooks
 from .api import router
 from .config import Settings
 from .db import Base, ensure_columns, make_engine, make_sessionmaker
@@ -53,12 +53,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ensure_columns(engine)
     sessions = make_sessionmaker(engine)
 
-    # Bootstrap the dashboard admin key.
+    # Bootstrap the dashboard admin key + correct legacy mapping codes.
     with sessions() as s:
         if not s.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(settings.admin_token))):
             s.add(ApiKey(company_id=None, role="admin", label="Dashboard admin",
                          key_hash=hash_key(settings.admin_token), prefix=settings.admin_token[:12]))
-            s.commit()
+        mapping.correct_legacy_codes(s)
+        s.commit()
 
     ctx = build_context(settings, sessions)
 

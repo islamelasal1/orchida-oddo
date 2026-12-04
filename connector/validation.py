@@ -67,9 +67,26 @@ TAX_ID_PATTERNS = {
     "EG": r"^\d{9,15}$",
     "SA": r"^3\d{13}3$",
     "AE": r"^1\d{14}$",
-    "MA": r"^\d{7,8}$",
+    # Morocco carries the IF (8 digits) and/or the ICE (15 digits). The ICE is
+    # the identifier required on B2B e-invoices for both parties.
+    "MA": r"^(\d{8}|\d{15})$",
     "OM": r"^OM\d{8,12}$",
 }
+
+
+def ice_checksum_valid(ice: str) -> bool:
+    """Morocco ICE Mod-97 check key (informational, NOT a hard rejection).
+
+    ICE = 9 enterprise digits + 4 branch digits + 2 check digits. The DGI
+    formula: key = 97 - ((first13 * 100) mod 97), compared to the last 2 digits.
+    ICEs issued before 2011 may not follow this and remain valid, so the
+    connector treats a mismatch as a warning, never a blocking error.
+    """
+    if not (ice.isdigit() and len(ice) == 15):
+        return False
+    base13 = int(ice[:13])
+    key = 97 - ((base13 * 100) % 97)
+    return key == int(ice[13:])
 
 
 @dataclass
@@ -97,6 +114,14 @@ RULE_CATALOG = [
     {"code": "future_date", "ar": "تاريخ الإصدار ليس في المستقبل", "en": "Issue date not in future", "disableable": True},
     {"code": "bad_date", "ar": "صلاحية تاريخ الإصدار", "en": "Valid issue date", "disableable": False},
     {"code": "currency", "ar": "عملة المستند عملة الهيئة", "en": "Authority currency", "disableable": True},
+    {"code": "sa_note_reference", "ar": "الإشعار يشير إلى الفاتورة الأصلية (BR-KSA-56)",
+     "en": "Credit/debit note references the original invoice (BR-KSA-56)", "disableable": True},
+    {"code": "sa_note_reason", "ar": "سبب إصدار الإشعار مطلوب (KSA-10)",
+     "en": "Credit/debit note issuance reason required (KSA-10)", "disableable": True},
+    {"code": "om_issue_window", "ar": "إصدار الفاتورة خلال 15 يوماً من التوريد",
+     "en": "Invoice issued within 15 days of supply", "disableable": True},
+    {"code": "eg_fx_rate", "ar": "سعر صرف الجنيه مطلوب للعملة الأجنبية",
+     "en": "EGP exchange rate required for foreign currency", "disableable": True},
 ]
 
 
@@ -216,6 +241,42 @@ def validate_invoice(session: Session, company, canonical: dict) -> list[Issue]:
             Issue("currency", "currency",
                   f"عملة المستند يجب أن تكون {expected_ccy} لهذه الهيئة",
                   f"Document currency must be {expected_ccy} for this authority")
+        )
+    # 7) Authority-specific document rules ------------------------------------
+    country = company.country_code
+    if country == "SA" and canonical.get("doc_type") == "credit_note":
+        # BR-KSA-56: the note must reference the exact original invoice number.
+        if not (canonical.get("original_invoice") or "").strip():
+            issues.append(
+                Issue("sa_note_reference", "original_invoice",
+                      "إشعار الدائن/المدين يجب أن يشير إلى رقم الفاتورة الأصلية",
+                      "Credit/debit note must reference the original invoice number (BR-KSA-56)")
+            )
+        # KSA-10 / BR-KSA-17: a substantive issuance reason is mandatory.
+        if not (canonical.get("reason") or "").strip():
+            issues.append(
+                Issue("sa_note_reason", "reason",
+                      "سبب إصدار الإشعار مطلوب (إلغاء/تعديل التوريد، تغيير القيمة، أو رد السلع)",
+                      "Issuance reason is required on credit/debit notes (KSA-10)")
+            )
+    if country == "OM" and canonical.get("delivery_date"):
+        # OTA: the tax invoice must be issued within 15 days of the supply date.
+        try:
+            supply = date.fromisoformat(canonical["delivery_date"])
+            if date.fromisoformat(canonical["issue_date"]) > supply + timedelta(days=15):
+                issues.append(
+                    Issue("om_issue_window", "issue_date",
+                          "يجب إصدار الفاتورة خلال 15 يوماً من تاريخ التوريد",
+                          "Invoice must be issued within 15 days of the supply date")
+                )
+        except ValueError:
+            pass
+    if country == "EG" and canonical["currency"] != "EGP" and not float(canonical.get("currency_exchange_rate") or 0):
+        # ETA: foreign-currency documents require currencyExchangeRate + amountEGP.
+        issues.append(
+            Issue("eg_fx_rate", "currency_exchange_rate",
+                  "سعر صرف الجنيه المصري مطلوب للفاتورة بالعملة الأجنبية",
+                  "EGP exchange rate is required for foreign-currency invoices")
         )
     # Flexible rules: company-disabled rules are skipped (schema/bad_date are structural)
     return [i for i in issues if i.code not in disabled]
