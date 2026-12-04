@@ -68,9 +68,9 @@ Odoo (addon) ──POST /documents──▶ Connector API ──▶ durable queu
 | # | البند | الحالة | التنفيذ | التحقق |
 |---|---|---|---|---|
 | 1 | قناة ربط ثنائية الاتجاه آمنة ومباشرة | ✅ | `connector/` + `odoo_addon/` | اختبار تكامل + حي |
-| 2 | إرسال آلي عند الترحيل (فواتير + إشعارات خصم) | ✅ | `account_move.action_post → _orchida_submit` | فحص صياغة الوحدة + حي |
+| 2 | إرسال آلي عند الترحيل (فواتير + إشعارات خصم) | ✅ | `account_move.action_post → _orchida_submit` | **E2E على Odoo 17 حقيقي** (§10) |
 | 3 | تزامن ثنائي الاتجاه | ✅ | outbound + inbound pipeline | `test_inbound*` |
-| 4 | تشفير ممتد mTLS / OAuth2 | ✅ | `orchida_client.py`, `security.py` | `test_security*` |
+| 4 | تشفير ممتد mTLS / OAuth2 | ✅ | `orchida_client.py`, `security.py` | `test_security*` + `test_transport_http` (خادم HTTP حقيقي) |
 | 5 | مراقبة لحظية (Webhooks لا استعلام متكرر) | ✅ | `webhooks.py` + push إلى Odoo | `test_webhook*` |
 | 6 | صيغ XML · JSON · UBL · PDF | ✅ | `adapters/` (JSON/UBL) + `pdf.py` | `test_adapters*`, `test_pdf` |
 | 7 | مسارا بيانات ثنائيا الاتجاه | ✅ | outbound_submit + inbound_bill jobs | `test_pipeline*` |
@@ -198,15 +198,22 @@ notifications · companies · odoo · audit · roadmap
 
 ---
 
-## 7. الاختبارات | Test inventory (92 passing)
+## 7. الاختبارات | Test inventory (105 passing)
 
 ```
-python3 -m pytest tests/        # 96 passed
+python3 -m pytest tests/        # 105 passed
 ```
 تغطي: خط الأنابيب الصادر/الوارد، التحقق والقواعد، التعيين، المهائئات الخمس + UBL،
 التوقيع والأرشفة، الأمان وRBAC وعزل الشركات، webhooks HMAC، إعادة المحاولة وDLQ
 والإعادة الانتقائية، الدفعات والتقارير والإشعارات والمعالج، وسيط Redis (fakeredis)،
-Idempotency وإصلاح الملفات وPDF والمقاييس، والرسوم، ووسيط RabbitMQ (عميل pika وهمي).
+Idempotency وإصلاح الملفات وPDF والمقاييس، والرسوم، ووسيط RabbitMQ (عميل pika وهمي)،
+**اختبارات عقد النقل الإنتاجي** (OAuth2/mTLS/JSON-RPC مقابل خادم HTTP حقيقي —
+`test_transport_http.py`، 8 اختبارات) و**أداة تصدير/تحقق الأرشيف** (`test_archive_export.py`).
+
+**بالإضافة إلى ذلك: E2E على Odoo 17 حقيقي** (انظر §10) — ثلاثة مسارات كاملة
+(صادر/وارد webhook/فاتورة مورّد) نُفّذت ونجحت على خادم Odoo 17 فعلي، وكشفت وأصلحت
+أربعة عيوب توافق حقيقية (cert في httpx، xpath الإعدادات، فلتر `display_type`،
+وفصل kwargs وفكّ قائمة `create` في JSON-RPC).
 
 ---
 
@@ -242,8 +249,46 @@ python3 -m uvicorn connector.app:create_app --factory --host 0.0.0.0 --port 8000
 - **RabbitMQ**: منفذ الآن بالكامل (`RabbitMQBroker`) ومُختبر بعميل pika وهمي
   (طابور جاهز + TTL/dead-letter للتأخير + ack يدوي موثوق). Redis وRabbitMQ وDB
   كلها تنفّذ بروتوكول `Broker` الموحد؛ الاختيار عبر `ORCHIDA_BROKER`.
-- **وحدة Odoo** تتطلب Odoo 17 حقيقياً لاختبار E2E كامل؛ هنا تحقّقنا من صياغة كل
-  الملفات ومن أن كل مسارات API التي تستدعيها تعمل حيّاً على السيرفر.
+- **وحدة Odoo**: لم تعد فجوة — ثبّتنا `orchida_connector` على **خادم Odoo 17
+  حقيقي** ونفّذنا E2E كاملاً للمسارات الثلاثة (انظر §10). السكربت
+  `scripts/odoo_e2e.py` قابل للتكرار ويعمل على أي Odoo 17 + مُنسّق حي.
+- **ما يبقى محاكىً بصدق**: بوابات الهيئات الفعلية (تُحاكى؛ الإنتاج عبر
+  `ORCHIDA_TRANSPORT=http`)، وRabbitMQ/docker (مُختبران بعميل pika وهمي + YAML؛
+  لا يتوفر خادم RabbitMQ أو docker في هذه البيئة). كل ما عدا ذلك مُتحقَّق حيّاً.
+
+---
+
+## 10. E2E على Odoo 17 حقيقي | Real Odoo 17 end-to-end
+
+أغلقنا أكبر فجوة معلنة: تحقّق حيّ على **خادم Odoo 17 فعلي** (وليس وهمياً).
+
+**البيئة:** PostgreSQL مضمّن عبر `pgserver` (PG 16.2)، مصدر Odoo 17.0 من GitHub،
+قاعدة `odoo17` مع `base`+`account`+`orchida_connector` مثبّتة (rc=0). المُنسّق حيّ
+على :8000 وOdoo على :8069.
+
+**التشغيل القابل للتكرار:**
+```bash
+# بعد تثبيت الوحدة في Odoo 17 وتشغيل المُنسّق، دوّر مفتاح شركة EG ثم:
+python3 scripts/odoo_e2e.py --eg-key <EG_INTEGRATION_KEY>
+# الخيارات: --odoo-url --db --user --password --connector-url --admin-key --company-code
+```
+
+**المسارات الثلاثة (جميعها PASS ✓):**
+1. **صادر:** ترحيل فاتورة عميل في Odoo (`EGP/2026/00003`، 2×1000 + 14% = 2280 EGP)
+   → الوحدة تُرسل تلقائياً → المُنسّق يقبل (مرجع `EG-DB71B12C55`) → PDF موقّع
+   يُجلب ويُرفق بالفاتورة داخل Odoo.
+2. **وارد webhook:** webhook حالة موقّع HMAC يحدّث `orchida_sync_state` في Odoo؛
+   التوقيع الخاطئ يُرفض (401)؛ الرفض يجدول نشاطاً داخل التطبيق على الفاتورة.
+3. **وارد فاتورة مورّد:** إنشاء مسودة `in_invoice` حقيقية عبر JSON-RPC، الشريك
+   يُنشأ/يُعاد استخدامه بالرقم الضريبي، JSON الأصلي يُرفق، والحالة تُكتب راجعةً.
+
+**عيوب حقيقية كشفها E2E وأُصلحت (وليس مجرد اختبارات وهمية):**
+- `httpx≥0.28` أزال `cert=` العلوي → استخدام `httpx.Client(cert=…)` في OAuth2/mTLS.
+- إعدادات Odoo 17 تستخدم `<app name="account">` لا `div#account_tab` → تصحيح xpath.
+- `account.move.line.display_type` في Odoo 17 يساوي `'product'` (لا `False`) →
+  الفلتر صار `in ("product","False")` وإلا أُرسلت صفر بنود (422).
+- `execute_kw` يحتاج قاموس kwargs منفصلاً (`fields=`/`limit=`)، و`create` يُرجع
+  `[id]` لا `id` → فصل kwargs وفكّ القائمة في `JsonRpcOdooClient`.
 
 ---
 © Orchida Soft — powered by Orchida Tax. بُني من المواصفة الرسمية للمنتج.

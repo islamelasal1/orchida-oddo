@@ -50,12 +50,13 @@ class HttpOrchidaClient:
             return cached[0]
         secret = decrypt_text(company.orchida_client_secret_encrypted) if company.orchida_client_secret_encrypted else ""
         try:
-            r = httpx.post(
-                f"{self.base_url}/oauth/token",
-                data={"grant_type": "client_credentials", "client_id": company.orchida_client_id, "client_secret": secret},
-                cert=self.cert,
-                timeout=self.timeout,
-            )
+            # httpx ≥0.28 removed `cert` from the top-level API — use a Client so
+            # mTLS works across versions.
+            with httpx.Client(cert=self.cert, timeout=self.timeout) as client:
+                r = client.post(
+                    f"{self.base_url}/oauth/token",
+                    data={"grant_type": "client_credentials", "client_id": company.orchida_client_id, "client_secret": secret},
+                )
         except httpx.TransportError as e:
             raise TransientError(f"OAuth2 token endpoint unreachable: {e}") from e
         if r.status_code >= 500:
@@ -70,13 +71,12 @@ class HttpOrchidaClient:
     def submit(self, company, envelope: str, fmt: str, meta: dict) -> SubmissionResult:
         token = self._token(company)
         try:
-            r = httpx.post(
-                f"{self.base_url}/api/v1/documents",
-                headers={"Authorization": f"Bearer {token}", "X-Orchida-Company": company.code},
-                json={"format": fmt, "document": envelope, "meta": meta},
-                cert=self.cert,
-                timeout=self.timeout,
-            )
+            with httpx.Client(cert=self.cert, timeout=self.timeout) as client:
+                r = client.post(
+                    f"{self.base_url}/api/v1/documents",
+                    headers={"Authorization": f"Bearer {token}", "X-Orchida-Company": company.code},
+                    json={"format": fmt, "document": envelope, "meta": meta},
+                )
         except httpx.TransportError as e:
             raise TransientError(f"Orchida unreachable: {e}") from e
         if r.status_code >= 500:

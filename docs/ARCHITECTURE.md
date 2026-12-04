@@ -174,6 +174,39 @@ install "Orchida Odoo Connector — e-Invoicing"). Configure per company under
 - `orchida.sync.log` + menu **Accounting → Orchida e-Invoicing → Sync Log / Tax Report**.
 - Optional direct webhook receiver `/orchida/webhook` (HMAC verified, replay-protected).
 
+### 7.1 Real Odoo 17 E2E (verified, reproducible)
+
+The addon is verified against a **real Odoo 17 server**, not a mock. Environment:
+embedded PostgreSQL via the `pgserver` pip package (PG 16.2), Odoo 17.0 source from
+GitHub, database `odoo17` with `base` + `account` + `orchida_connector` installed
+(rc=0). The connector runs on :8000 and Odoo on :8069.
+
+`scripts/odoo_e2e.py` drives all three production flows and asserts the round-trip
+(exit 0 = all PASS). It is idempotent (reuses accounts/journals/taxes by natural key):
+
+```bash
+# install the addon in Odoo 17, run the connector, rotate an EG company key, then:
+python3 scripts/odoo_e2e.py --eg-key <EG_INTEGRATION_KEY>
+```
+
+1. **Outbound** — post a customer invoice (2×1000 + 14% = 2280 EGP) → addon
+   auto-submits → connector accepts (authority ref) → signed PDF fetched back and
+   attached to the invoice in Odoo.
+2. **Webhook** — a signed HMAC status webhook updates `orchida_sync_state`; a bad
+   signature is rejected (401); a rejection schedules a `mail.activity`.
+3. **Vendor bill** — an inbound supplier bill is created as a draft `in_invoice`
+   via JSON-RPC, the partner is created/reused by VAT, the original JSON is
+   attached, and sync state is written back.
+
+Real Odoo 17 compatibility bugs this surfaced and fixed:
+- `httpx≥0.28` removed top-level `cert=` → `httpx.Client(cert=…)` for OAuth2/mTLS.
+- Odoo 17 settings use `<app name="account">`, not `div#account_tab` → xpath fixed.
+- `account.move.line.display_type == 'product'` in Odoo 17 (not `False`) → the
+  product-line filter accepts `("product", False)` or zero lines are sent (422).
+- `execute_kw` needs a separate trailing kwargs dict (`fields=`/`limit=`), and
+  `create()` returns `[id]` not `id` → kwargs separation + list unwrap in
+  `JsonRpcOdooClient` (regression-tested in `test_transport_http.py`).
+
 ## 8. Configuration (env)
 
 | Variable | Default | Meaning |
@@ -280,3 +313,36 @@ docker compose --profile odoo up -d
   running `scripts/worker.py` against the same DB + broker.
 - CI (`.github/workflows/tests.yml`) runs the full pytest suite on Python 3.10/3.11/3.12
   plus an Odoo-addon Python/XML syntax job on every push and pull request.
+
+## 13. Legal archive export & verify
+
+`scripts/archive_export.py` exports the encrypted, signed archive envelopes to a
+portable `tar.gz` + manifest, and verifies every signature on the way out. It is the
+operational tool for the 7-year retention requirement (backup / hand-over / audit).
+
+```bash
+# verify only (decrypt + verify_signature for each envelope; exit 1 if any invalid)
+python3 scripts/archive_export.py --verify-only --company ORCH-EG
+# export a company's archive to a tar.gz + manifest (retention_years recorded)
+python3 scripts/archive_export.py --company ORCH-EG --out /path/archive_backup.tar.gz
+```
+
+Each envelope is decrypted with the company Fernet key and its ECDSA signature is
+verified before inclusion; the manifest records counts and `retention_years=7`.
+Covered by `tests/test_archive_export.py` (subprocess CLI round-trip). Verified live
+against the demo dataset: **267 envelopes valid / 0 invalid** for ORCH-EG.
+
+## 14. Production transport contract tests
+
+`tests/test_transport_http.py` (8 tests) exercises the **production** transports
+against a real `ThreadingHTTPServer` gateway — not mocks of our own client:
+
+- **OAuth2 client-credentials**: token grant + caching (one token call across two
+  submits), `Bearer` + `X-Orchida-Company` headers on submit.
+- **mTLS**: `httpx.Client(cert=…)` wiring (httpx≥0.28 compatible).
+- **Error mapping**: 503 → transient (retry), 400/401 → permanent (DLQ), unreachable
+  → transient.
+- **JSON-RPC write-back**: `authenticate` → `execute_kw`, uid caching, status write,
+  draft vendor bill with partner-by-VAT (existing id 42 / created id 43) + attachment.
+  The gateway mirrors real Odoo 17 conventions (trailing kwargs dict; `create` returns
+  `[id]`) so the tests catch the kwargs-separation and list-unwrap regressions.

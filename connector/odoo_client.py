@@ -146,11 +146,18 @@ class JsonRpcOdooClient:
             self._uid_cache[company.id] = uid
         return self._uid_cache[company.id]
 
-    def _execute(self, company, model: str, method: str, *args):
+    def _execute(self, company, model: str, method: str, *args, **kwargs):
         from .security import decrypt_text
 
         api_key = decrypt_text(company.odoo_api_key_encrypted) if company.odoo_api_key_encrypted else ""
-        return self._call(company, "object", "execute_kw", [company.odoo_db, self._uid(company), api_key, model, method, list(args)])
+        # execute_kw signature: (db, uid, password, model, method, args_list, kwargs_dict).
+        # Method keyword args (e.g. search_read's fields=/limit=) MUST go in the trailing
+        # kwargs dict — passing them positionally makes Odoo treat the dict as a domain
+        # field and raise "Invalid field 'fields'". Verified against a real Odoo 17 server.
+        return self._call(
+            company, "object", "execute_kw",
+            [company.odoo_db, self._uid(company), api_key, model, method, list(args), kwargs],
+        )
 
     def update_move_state(self, company, odoo_id, state, submission_uuid=None, error=None) -> None:
         if odoo_id is None:
@@ -164,15 +171,23 @@ class JsonRpcOdooClient:
         except Exception:  # noqa: BLE001 — status write-back must never break the pipeline
             log.exception("Failed to write sync state back to Odoo move %s", odoo_id)
 
+    @staticmethod
+    def _unwrap_id(result):
+        """Odoo 17 create() returns a list of ids ([6]); older versions return an int.
+        Normalise to a single int so it can be used as res_id / many2one value."""
+        if isinstance(result, (list, tuple)):
+            return result[0] if result else None
+        return result
+
     def create_draft_vendor_bill(self, company, bill: dict) -> int:
         partner = bill.get("partner", {})
         partner_id = None
         if partner.get("vat"):
-            found = self._execute(company, "res.partner", "search_read", [["vat", "=", partner["vat"]]], {"fields": ["id"], "limit": 1})
+            found = self._execute(company, "res.partner", "search_read", [["vat", "=", partner["vat"]]], fields=["id"], limit=1)
             if found:
                 partner_id = found[0]["id"]
         if partner_id is None:
-            partner_id = self._execute(company, "res.partner", "create", [{"name": partner.get("name", "Supplier"), "vat": partner.get("vat", False), "supplier_rank": 1}])
+            partner_id = self._unwrap_id(self._execute(company, "res.partner", "create", [{"name": partner.get("name", "Supplier"), "vat": partner.get("vat", False), "supplier_rank": 1}]))
         lines = [
             (0, 0, {
                 "name": l.get("name", ""),
@@ -182,13 +197,13 @@ class JsonRpcOdooClient:
             })
             for l in bill.get("lines", [])
         ]
-        move_id = self._execute(company, "account.move", "create", [{
+        move_id = self._unwrap_id(self._execute(company, "account.move", "create", [{
             "move_type": "in_invoice",
             "partner_id": partner_id,
             "invoice_date": bill.get("issue_date"),
             "ref": bill.get("name", ""),
             "invoice_line_ids": lines,
-        }])
+        }]))
         # Archive the original supplier document on the bill (legal retention).
         try:
             import base64

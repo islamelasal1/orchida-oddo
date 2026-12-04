@@ -45,7 +45,8 @@ backoff retries, dead-letter exhaustion, selective resend, and inbound vendor bi
 
 - Dashboard admin token (demo): `orchida-admin-demo`
 - Simulation buttons on the Overview page; per-company integration keys on the Companies page.
-- Run tests: `python3 -m pytest tests/ -q` (56 tests).
+- Run tests: `python3 -m pytest tests/ -q` (105 tests).
+- Real Odoo 17 E2E: `python3 scripts/odoo_e2e.py --eg-key <KEY>` (see below).
 
 ## What's inside
 
@@ -55,8 +56,10 @@ backoff retries, dead-letter exhaustion, selective resend, and inbound vendor bi
 | `connector/adapters/` | Adapter framework: `eta_eg` (JSON), `zatca_sa`, `fta_ae`, `dgi_ma`, `ota_om` (UBL 2.1 XML) |
 | `connector/web/` | Bilingual operational dashboard (no build step) |
 | `odoo_addon/orchida_connector/` | Odoo 17 addon — **100% of ops inside Odoo**: posting hook, sync status, resend + fix wizard, PDF download, batch send, tax report, partner tax-profile wizard, rejection activities, webhook receiver, RBAC |
-| `tests/` | 92 tests: pipeline, validation, mapping, retry/DLQ, webhooks, adapters, security, isolation, API, Redis broker, idempotency, fees, PDF, metrics |
-| `docs/ARCHITECTURE.md` | Architecture, production deployment (Redis/RabbitMQ, mTLS, OAuth2), API reference |
+| `tests/` | 105 tests: pipeline, validation, mapping, retry/DLQ, webhooks, adapters, security, isolation, API, Redis/RabbitMQ brokers, idempotency, fees, PDF, metrics, **production transport contracts (real HTTP server)**, **archive export CLI** |
+| `scripts/odoo_e2e.py` | Reproducible **real Odoo 17** end-to-end: outbound invoice → accepted → PDF back; signed webhook → state; inbound vendor bill |
+| `scripts/archive_export.py` | Legal archive export/verify CLI (decrypt + verify ECDSA, tar.gz + manifest, 7-year retention) |
+| `docs/ARCHITECTURE.md` | Architecture, production deployment (Redis/RabbitMQ, mTLS, OAuth2), API reference, real Odoo 17 E2E |
 | `docs/REVIEW.md` | Comprehensive bilingual review + 100% spec-coverage matrix + live-site verification |
 | `docs/spec-orchida-connector.pdf` | Original product specification (Arabic) |
 
@@ -151,6 +154,25 @@ Production notification delivery: set `ORCHIDA_SMTP_HOST/PORT/USER/PASSWORD/FROM
 | **Partner fix & resend** | Dashboard → Partner profiles: edit tax ID/type, then one click resends all that partner's DLQ documents (`PUT /partners/…`, `POST …/fix-resend`) |
 | **PDF invoice export** | Document drawer → Download PDF; `GET /api/v1/documents/{id}/pdf` — shaped Arabic, QR, signature block (fpdf2 + DejaVu) |
 | **Prometheus metrics** | `GET /api/v1/metrics` — document states, queue depth, DLQ size, unread alerts, uptime |
+| **Legal archive export/verify** | `scripts/archive_export.py` — decrypt + verify every ECDSA signature, tar.gz + manifest (7-year retention); `--verify-only` exits 1 on any invalid envelope |
+
+## Verified on a real Odoo 17 server ✅
+
+The addon is not just syntax-checked — it is installed and exercised on a **real
+Odoo 17** instance (embedded PostgreSQL via `pgserver`, Odoo 17.0 source). All three
+production flows pass end-to-end and are reproducible via `scripts/odoo_e2e.py`:
+
+1. **Outbound** — post a customer invoice in Odoo → addon auto-submits → connector
+   accepts → signed PDF is fetched back and attached to the invoice inside Odoo.
+2. **Webhook** — a signed HMAC status webhook updates the invoice's sync state; a bad
+   signature is rejected (401); a rejection schedules an in-app activity.
+3. **Vendor bill** — an inbound supplier bill becomes a draft `in_invoice` via JSON-RPC,
+   with the partner created/reused by VAT, the original JSON attached, and state written back.
+
+This surfaced and fixed four real Odoo 17 / httpx compatibility bugs (mTLS `cert=`
+wiring, the settings xpath, the `display_type='product'` line filter, and JSON-RPC
+kwargs separation + `create()` list unwrap). See
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §7.1 and [`docs/REVIEW.md`](docs/REVIEW.md) §10.
 
 ---
 © Orchida Soft — powered by Orchida Tax. Built from the official product specification.

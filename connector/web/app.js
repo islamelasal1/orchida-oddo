@@ -82,7 +82,7 @@ const I18N = {
     nav_partners: 'ملفات العملاء', partners_hint: 'تخصيص الملفات الضريبية للعملاء لاجتياز الفحص الرقابي (شكل 3)',
     partner_type: 'النوع', partner_issues: 'ملاحظات', partner_fix_resend: 'إصلاح وإعادة إرسال المرفوضات',
     partner_edit: 'تعديل الملف', partner_saved: 'تم حفظ الملف ✓', partner_resent: 'أعيد إرسال المستندات المتأثرة ✓',
-    partner_no_tax: 'بدون رقم ضريبي', download_pdf: 'تحميل PDF', buyer_type_business: 'شركة', buyer_type_person: 'فرد', buyer_type_foreign: 'أجنبي',
+    partner_no_tax: 'بدون رقم ضريبي', download_pdf: 'تحميل PDF', buyer_type_business: 'شركة', buyer_type_person: 'فرد', buyer_type_foreign: 'أجنبي', fees: 'الرسوم',
     act_partner_updated: 'تحديث ملف عميل', act_partner_fix_resend: 'إصلاح وإعادة إرسال', act_duplicate_ignored: 'تجاهل تكرار',
   },
   en: {
@@ -164,7 +164,7 @@ const I18N = {
     nav_partners: 'Partner profiles', partners_hint: 'Customize customer tax profiles to pass regulatory checks (spec figure 3)',
     partner_type: 'Type', partner_issues: 'Issues', partner_fix_resend: 'Fix & resend rejected docs',
     partner_edit: 'Edit profile', partner_saved: 'Profile saved ✓', partner_resent: 'Affected documents resent ✓',
-    partner_no_tax: 'No tax ID', download_pdf: 'Download PDF', buyer_type_business: 'Business', buyer_type_person: 'Individual', buyer_type_foreign: 'Foreign',
+    partner_no_tax: 'No tax ID', download_pdf: 'Download PDF', buyer_type_business: 'Business', buyer_type_person: 'Individual', buyer_type_foreign: 'Foreign', fees: 'Fees',
     act_partner_updated: 'Partner profile updated', act_partner_fix_resend: 'Partner fix & resend', act_duplicate_ignored: 'Duplicate ignored',
   },
 };
@@ -861,6 +861,7 @@ async function openDoc(id, focusFix = false) {
       <span class="k">${t('partner')}</span><span class="v">${esc(d.partner_name)}</span>
       <span class="k">${t('buyer_vat')}</span><span class="v mono">${esc(d.partner_tax_id || '—')}</span>
       <span class="k">${t('total')}</span><span class="v num">${fmtNum(d.amount_untaxed)} + ${fmtNum(d.amount_tax)} = <b>${fmtNum(d.amount_total)} ${esc(d.currency)}</b></span>
+      ${(d.payload || {}).fees && d.payload.fees.length ? `<span class="k">${t('fees')}</span><span class="v small">${d.payload.fees.map((f) => esc(f.name) + ' ' + fmtNum(f.amount)).join(' · ')}</span>` : ''}
       <span class="k">${t('odoo_id')}</span><span class="v mono">${d.odoo_id ? '#' + d.odoo_id : '—'}</span>
       <span class="k">${t('submission')}</span><span class="v mono small">${esc(d.submission_uuid || '—')}</span>
       <span class="k">${t('authority_ref')}</span><span class="v mono">${esc(d.authority_ref || '—')}</span>

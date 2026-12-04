@@ -5,7 +5,7 @@
         <field name="model">res.config.settings</field>
         <field name="inherit_id" ref="account.res_config_settings_view_form"/>
         <field name="arch" type="xml">
-            <xpath expr="//div[@id='account_tab']" position="inside">
+            <xpath expr="//app[@name='account']" position="inside">
                 <block title="Orchida e-Invoicing Connector" id="orchida_connector_block">
                     <setting string="Enable Orchida e-Invoicing"
                              help="Automatic submission of posted invoices &amp; credit notes to the Orchida platform.">

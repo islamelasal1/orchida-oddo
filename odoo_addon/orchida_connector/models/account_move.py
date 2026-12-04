@@ -52,7 +52,9 @@ class AccountMove(models.Model):
         self.ensure_one()
         partner = self.partner_id.commercial_partner_id
         lines = []
-        for line in self.invoice_line_ids.filtered(lambda l: not l.display_type):
+        # Odoo 17 marks product lines display_type='product' (older versions: False).
+        # Keep only real product lines; skip tax / payment_term / section / note lines.
+        for line in self.invoice_line_ids.filtered(lambda l: l.display_type in ("product", False)):
             tax = line.tax_ids[:1]
             lines.append({
                 "name": line.name or "",
