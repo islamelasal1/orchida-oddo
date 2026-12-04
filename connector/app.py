@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from . import mapping, orchestrator, webhooks
+from . import app_settings, mapping, orchestrator, webhooks
 from .api import router
 from .config import Settings
 from .db import Base, ensure_columns, make_engine, make_sessionmaker
@@ -59,6 +59,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.add(ApiKey(company_id=None, role="admin", label="Dashboard admin",
                          key_hash=hash_key(settings.admin_token), prefix=settings.admin_token[:12]))
         mapping.correct_legacy_codes(s)
+        mapping.backfill_defaults(s)
+        app_settings.seed_default_country(s, settings)
         s.commit()
 
     ctx = build_context(settings, sessions)

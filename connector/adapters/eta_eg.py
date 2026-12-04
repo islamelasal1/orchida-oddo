@@ -26,7 +26,7 @@ def transform(canonical: dict, company, session=None) -> str:
     for i, line in enumerate(canonical["lines"], start=1):
         code = canonical["_mapped"]["tax"][line["tax"]]
         uom = canonical["_mapped"]["uom"][line["uom"]]
-        rate = mapping.tax_rate("EG", line["tax"])
+        rate = mapping.line_rate("EG", line)
         # ETA subType qualifies the tax type: V009 standard, V001/V002/V003/V004
         # for export/free-zone/exempt/non-taxable. Never V001 for a standard rate.
         subtype = mapping.tax_subtype("EG", line["tax"])
@@ -59,12 +59,8 @@ def transform(canonical: dict, company, session=None) -> str:
                 "itemsDiscount": round(discount, 2),
                 "discount": {"rate": line.get("discount_pct", 0), "amount": round(discount, 2)},
                 "taxableItems": [
-                    {
-                        "taxType": code,
-                        "amount": tax_amount,
-                        "subType": subtype,
-                        "rate": rate,
-                    }
+                    {"taxType": code, "amount": tax_amount, "rate": rate,
+                     **({"subType": subtype} if subtype else {})}
                 ],
             }
         )

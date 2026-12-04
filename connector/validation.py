@@ -214,7 +214,7 @@ def validate_invoice(session: Session, company, canonical: dict) -> list[Issue]:
     tax = round(
         sum(
             l["quantity"] * l["unit_price"] * (1 - l.get("discount_pct", 0) / 100)
-            * mapping.tax_rate(company.country_code, l["tax"]) / 100
+            * mapping.line_rate(company.country_code, l) / 100
             for l in canonical["lines"]
         ),
         2,

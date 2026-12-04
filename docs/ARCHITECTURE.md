@@ -375,3 +375,40 @@ Each adapter emits the authority-correct envelope; the full audit with sources i
 - **Division of responsibility**: the connector produces the sign-ready legal envelope;
   Orchida performs the final cryptographic stamp (CAdES-BES / CSID ECDSA secp256k1 / QR
   TLV) and clearance/reporting. ICV/PIH/UUID/QR chain inputs are accepted per EGS unit.
+
+## 16. Egypt-first defaults & business support (round 8)
+
+Egypt is the default country the whole program opens on; switching country is a
+Settings option, and any Egyptian business can onboard with the correct activity
+code and tax regime.
+
+- **Default country**: `app_settings` table (key/value) holds `default_country`,
+  seeded at startup from `ORCHIDA_DEFAULT_COUNTRY` (default **EG**) via
+  `app_settings.seed_default_country` (idempotent — never overwrites an explicit
+  choice). `GET /settings/app` (viewer) returns `{default_country,
+  supported_countries, default_company_id}`; `PUT /settings/app` (admin) switches it
+  (validates against registered adapters, 422 otherwise) and audits the change. The
+  dashboard boot selects the default country's first company as the active filter,
+  and the setup wizard pre-selects Egypt. The Settings screen (⚙) renders the country
+  switcher + the Egypt business catalog.
+- **Egypt business catalog** (`connector/egypt.py`): 100 ISIC Rev.4 activity codes
+  across 15 sectors + 20 business profiles (manufacturing, contracting, healthcare,
+  education, export, free-zone, restaurants, hotels, retail, IT, …). Each profile
+  pre-selects an activity code, the relevant tax keys and the B2C buyer-ID threshold.
+  Exposed at `GET /setup/eg-business`; `POST /setup/company` accepts `business_profile`
+  (EG) to derive `activity_code` + validation overrides (an explicit `activity_code`
+  still wins).
+- **Full Egyptian tax regime** (`mapping.TAX_CODES["EG"]`): standard 14% (T1/V009),
+  **reduced_5** 5% on production machinery/equipment/medical devices (T1/**V010**,
+  Law 149/2026), zero/export (V001), free-zone (V002), exempt (V003), non-taxable
+  (V004), schedule tax T2/T3, WHT T4, stamp T5/T6, and sector levies T7 entertainment /
+  T8 resource fee / T9 service charge / T10 municipality fee. Tax types without ETA
+  subtypes emit no `subType`.
+- **Per-line rate override**: a line `tax_rate` wins over the country rate table
+  (`mapping.line_rate`), so schedule tax and sector levies carry their product/venue
+  specific percentage. Honored consistently in normalize, validation totals, the ETA
+  and UBL adapters, and the local tax engine.
+- **Backfill migration**: `mapping.backfill_defaults` runs at startup (after
+  `correct_legacy_codes`) to install newly-added default mapping keys (e.g.
+  `reduced_5`) for companies provisioned before they existed — idempotent, custom
+  mappings preserved.

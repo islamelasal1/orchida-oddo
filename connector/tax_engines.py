@@ -33,6 +33,7 @@ def compute_local(company, canonical: dict) -> dict:
     for i, l in enumerate(canonical.get("lines", []), start=1):
         key = l.get("tax", "standard_vat")
         code, rate, label = table.get(key, ("?", 0.0, key))
+        rate = mapping.line_rate(country, l)  # honor per-line rate override
         gross = round(l["quantity"] * l["unit_price"], 2)
         discount = round(gross * l.get("discount_pct", 0) / 100, 2)
         net = round(gross - discount, 2)

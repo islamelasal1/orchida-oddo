@@ -52,6 +52,11 @@ class Settings:
 
     archive_retention_years: int = 7
 
+    # Default country the whole program opens on (Egypt). Changeable at runtime
+    # from the dashboard Settings screen (persisted in app_settings); this env
+    # value only seeds the initial default.
+    default_country: str = field(default_factory=lambda: os.environ.get("ORCHIDA_DEFAULT_COUNTRY", "EG"))
+
     # Notifications (roadmap) ----------------------------------------------
     smtp_host: str = field(default_factory=lambda: os.environ.get("ORCHIDA_SMTP_HOST", ""))
     smtp_port: int = field(default_factory=lambda: int(os.environ.get("ORCHIDA_SMTP_PORT", "587")))

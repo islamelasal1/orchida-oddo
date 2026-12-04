@@ -12,7 +12,7 @@ def ubl_transform(country: str):
             gross = line["quantity"] * line["unit_price"]
             discount = gross * line.get("discount_pct", 0) / 100
             net = round(gross - discount, 2)
-            rate = mapping.tax_rate(country, line["tax"])
+            rate = mapping.line_rate(country, line)
             mapped_lines.append(
                 {
                     "name": line["name"],

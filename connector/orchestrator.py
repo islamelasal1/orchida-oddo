@@ -61,6 +61,7 @@ def normalize(company: Company, payload: dict) -> tuple[dict, dict]:
                 "unit_price": float(l.get("unit_price", 0)),
                 "discount_pct": float(l.get("discount_pct", 0)),
                 "tax": l.get("tax", "standard_vat"),
+                "tax_rate": l.get("tax_rate"),
             }
         )
     # Document-level fees/charges (spec figure 1: الخصومات، الرسوم، طريقة الدفع).
@@ -76,13 +77,14 @@ def normalize(company: Company, payload: dict) -> tuple[dict, dict]:
             "unit_price": float(fee.get("amount", 0)),
             "discount_pct": 0.0,
             "tax": fee.get("tax", "standard_vat"),
+            "tax_rate": fee.get("tax_rate"),
             "is_fee": True,
         })
     net = round(sum(l["quantity"] * l["unit_price"] * (1 - l["discount_pct"] / 100) for l in lines), 2)
     tax = round(
         sum(
             l["quantity"] * l["unit_price"] * (1 - l["discount_pct"] / 100)
-            * mapping.tax_rate(company.country_code, l["tax"]) / 100
+            * mapping.line_rate(company.country_code, l) / 100
             for l in lines
         ),
         2,

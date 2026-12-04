@@ -75,6 +75,15 @@ class Company(Base):
     documents: Mapped[list["Document"]] = relationship(back_populates="company")
 
 
+class AppSetting(Base):
+    """Runtime app settings (key/value), e.g. the default country (Egypt)."""
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class ApiKey(Base):
     __tablename__ = "api_keys"
 

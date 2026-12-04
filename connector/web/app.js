@@ -6,7 +6,12 @@ const I18N = {
   ar: {
     brand_sub: 'موصل Odoo للفوترة الإلكترونية', live: 'مباشر', async_core: 'نواة لا-متزامنة', workers: 'عمال', webhooks_on: 'Webhooks مفعّلة',
     nav_overview: 'نظرة عامة', nav_documents: 'المستندات', nav_dlq: 'قائمة المرفوضات', nav_inbound: 'فواتير الموردين',
-    nav_mappings: 'محرك التعيين', nav_companies: 'الشركات والاتصالات', nav_odoo: 'واجهة Odoo', nav_audit: 'سجل التدقيق', nav_roadmap: 'خارطة الطريق',
+    nav_mappings: 'محرك التعيين', nav_companies: 'الشركات والاتصالات', nav_odoo: 'واجهة Odoo', nav_audit: 'سجل التدقيق', nav_roadmap: 'خارطة الطريق', nav_settings: 'الإعدادات',
+    settings_hint: 'الدولة الافتراضية التي يفتح عليها البرنامج، وكتالوج الأعمال المصرية',
+    default_country: 'الدولة الافتراضية', default_country_help: 'يفتح البرنامج كله على هذه الدولة عند البدء. مصر هي الافتراضي؛ غيّرها هنا لبلد آخر.',
+    country_saved: 'تم حفظ الدولة الافتراضية', eg_business: 'الأعمال المصرية المدعومة', eg_business_help: 'كل أنواع الأنشطة (أكواد ISIC لهيئة الضرائب) وملفات الأعمال الجاهزة',
+    eg_profiles: 'ملفات أنواع الأعمال', eg_activities: 'أكواد النشاط (ISIC)', sector: 'القطاع', activity: 'النشاط',
+    wiz_business: 'نوع العمل (مصر)', wiz_business_help: 'يحدد كود النشاط والنظام الضريبي المناسب تلقائياً', wiz_activity: 'كود النشاط (ISIC)', choose: 'اختر…',
     all_companies: 'كل الشركات', today: 'مستندات اليوم', acceptance: 'نسبة القبول', processing: 'قيد المعالجة', dlq: 'مرفوضة / محتجزة',
     queue_depth: 'عمق الطابور', avg_latency: 'متوسط زمن الاعتماد', seconds: 'ثانية', pipeline: 'مسار المستند الحي',
     pipeline_hint: 'من الترحيل في Odoo حتى الحالة النهائية', live_feed: 'الأحداث اللحظية', demo_title: 'أدوات المحاكاة',
@@ -89,7 +94,12 @@ const I18N = {
   en: {
     brand_sub: 'Odoo e-Invoicing Connector', live: 'Live', async_core: 'Async core', workers: 'workers', webhooks_on: 'Webhooks on',
     nav_overview: 'Overview', nav_documents: 'Documents', nav_dlq: 'Dead-letter queue', nav_inbound: 'Vendor bills',
-    nav_mappings: 'Mapping engine', nav_companies: 'Companies & connections', nav_odoo: 'Odoo mirror', nav_audit: 'Audit trail', nav_roadmap: 'Roadmap',
+    nav_mappings: 'Mapping engine', nav_companies: 'Companies & connections', nav_odoo: 'Odoo mirror', nav_audit: 'Audit trail', nav_roadmap: 'Roadmap', nav_settings: 'Settings',
+    settings_hint: 'The default country the program opens on, and the Egypt business catalog',
+    default_country: 'Default country', default_country_help: 'The whole program opens on this country at startup. Egypt is the default; switch to another country here.',
+    country_saved: 'Default country saved', eg_business: 'Supported Egyptian businesses', eg_business_help: 'All activity types (ETA ISIC codes) and ready-made business profiles',
+    eg_profiles: 'Business profiles', eg_activities: 'Activity codes (ISIC)', sector: 'Sector', activity: 'Activity',
+    wiz_business: 'Business type (Egypt)', wiz_business_help: 'Auto-selects the activity code and the right tax regime', wiz_activity: 'Activity code (ISIC)', choose: 'Choose…',
     all_companies: 'All companies', today: 'Documents today', acceptance: 'Acceptance rate', processing: 'In processing', dlq: 'Rejected / held',
     queue_depth: 'Queue depth', avg_latency: 'Avg approval time', seconds: 'sec', pipeline: 'Live document pipeline',
     pipeline_hint: 'From Odoo posting to final authority status', live_feed: 'Live events', demo_title: 'Simulation tools',
@@ -179,8 +189,9 @@ const S = {
   companies: [], companyFilter: '', view: 'overview', docs: [], docFilter: { state: '', direction: '', q: '' },
   mapTab: 'uom', mapCompany: null, mapData: null, auditOffset: 0, demo: {}, timer: null,
   report: { from: '', to: '', allStates: false, data: null },
-  wizard: { step: 1, country: null, templates: [], result: null },
+  wizard: { step: 1, country: null, templates: [], result: null, business: '', activity: '' },
   validation: { catalog: [], overrides: {} },
+  defaultCountry: 'EG', appSettings: null, egBusiness: null,
 };
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -188,6 +199,7 @@ const fmtNum = (n, d = 2) => (n == null ? '—' : Number(n).toLocaleString(LANG 
 const fmtTime = (iso) => (iso ? new Date(iso + (iso.endsWith('Z') ? '' : 'Z')).toLocaleTimeString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—');
 const fmtDate = (iso) => (iso ? new Date(iso + (iso.endsWith('Z') ? '' : 'Z')).toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—');
 const FLAGS = { EG: '🇪🇬', AE: '🇦🇪', SA: '🇸🇦', MA: '🇲🇦', OM: '🇴🇲' };
+const COUNTRY_NAMES = { EG: { ar: 'مصر', en: 'Egypt' }, SA: { ar: 'السعودية', en: 'Saudi Arabia' }, AE: { ar: 'الإمارات', en: 'UAE' }, MA: { ar: 'المغرب', en: 'Morocco' }, OM: { ar: 'عُمان', en: 'Oman' } };
 const chip = (st) => `<span class="chip st-${esc(st)}">${esc(t('st_' + st) || st)}</span>`;
 const companyName = (id) => (S.companies.find((c) => c.id === id) || {}).name || `#${id}`;
 
@@ -258,7 +270,8 @@ async function render() {
   const v = $('#view');
   const fn = { overview: viewOverview, documents: viewDocuments, dlq: viewDlq, inbound: viewInbound,
     mappings: viewMappings, reports: viewReports, batches: viewBatches, notifications: viewNotifications,
-    partners: viewPartners, companies: viewCompanies, odoo: viewOdoo, audit: viewAudit, roadmap: viewRoadmap }[S.view];
+    partners: viewPartners, companies: viewCompanies, odoo: viewOdoo, audit: viewAudit, roadmap: viewRoadmap,
+    settings: viewSettings }[S.view];
   try { await fn(v); } catch (e) { if (e.message !== t('invalid_token')) v.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -502,6 +515,52 @@ function viewRoadmap(v) {
   <div class="muted small" style="display:flex;flex-direction:column;gap:6px"><div>✓ ${t('sec1')}</div><div>✓ ${t('sec2')}</div><div>✓ ${t('sec3')}</div><div>✓ ${t('sec4')}</div></div></div>`;
 }
 
+// ---------- settings (default country + Egypt business catalog) ----------
+async function viewSettings(v) {
+  if (!S.appSettings) {
+    try { S.appSettings = await api('/api/v1/settings/app'); }
+    catch (_) { S.appSettings = { default_country: 'EG', supported_countries: ['EG', 'SA', 'AE', 'MA', 'OM'] }; }
+  }
+  if (!S.egBusiness) { try { S.egBusiness = await api('/api/v1/setup/eg-business'); } catch (_) {} }
+  const cur = S.appSettings.default_country || 'EG';
+  const countries = S.appSettings.supported_countries || ['EG', 'SA', 'AE', 'MA', 'OM'];
+  const cname = (c) => (COUNTRY_NAMES[c] || {})[LANG] || c;
+  const eg = S.egBusiness;
+  v.innerHTML = `
+  <div class="section-title" style="margin-top:4px">⚙ ${t('nav_settings')} <span class="hint">${t('settings_hint')}</span></div>
+  <div class="card">
+    <div class="section-title" style="margin:0 0 6px">🌍 ${t('default_country')}</div>
+    <p class="muted small">${t('default_country_help')}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      ${countries.map((c) => `<button class="btn ${c === cur ? 'btn-primary' : ''}" onclick="saveDefaultCountry('${c}')">${FLAGS[c] || ''} ${esc(cname(c))} ${c === cur ? '✓' : ''}</button>`).join('')}
+    </div>
+  </div>
+  ${eg ? `
+  <div class="card" style="margin-top:16px">
+    <div class="section-title" style="margin:0 0 6px">🇪🇬 ${t('eg_business')}</div>
+    <p class="muted small">${t('eg_business_help')}</p>
+    <div class="section-title" style="margin:12px 0 6px;font-size:13px">${t('eg_profiles')} (${eg.profiles.length})</div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr))">
+      ${eg.profiles.map((p) => `<div class="card" style="padding:10px"><b>${esc(LANG === 'ar' ? p.ar : p.en)}</b><div class="muted small" style="margin-top:3px">${t('activity')}: <span class="mono">${esc(p.activity_code)}</span> · ${p.taxes.map((x) => esc(x)).join('، ')}</div><div class="muted small" style="margin-top:4px">${esc(LANG === 'ar' ? p.notes_ar : p.notes_en)}</div></div>`).join('')}
+    </div>
+    <div class="section-title" style="margin:14px 0 6px;font-size:13px">${t('eg_activities')} (${eg.activities.length})</div>
+    <div class="table-wrap"><table><thead><tr><th>${t('activity')}</th><th>${t('sector')}</th><th>ISIC</th></tr></thead><tbody>
+      ${eg.activities.map((a) => { const sec = eg.sectors.find((s) => s.key === a.sector) || {}; return `<tr><td>${esc(LANG === 'ar' ? a.ar : a.en)}</td><td class="muted small">${esc(LANG === 'ar' ? sec.ar : sec.en)}</td><td class="mono">${esc(a.code)}</td></tr>`; }).join('')}
+    </tbody></table></div>
+  </div>` : ''}`;
+}
+
+async function saveDefaultCountry(c) {
+  try {
+    const r = await api('/api/v1/settings/app', { method: 'PUT', body: { default_country: c } });
+    S.appSettings = { ...S.appSettings, ...r };
+    S.defaultCountry = r.default_country;
+    if (r.default_company_id) { S.companyFilter = String(r.default_company_id); companySelect(); }
+    toast(t('country_saved') + ' — ' + (FLAGS[c] || '') + ' ' + ((COUNTRY_NAMES[c] || {})[LANG] || c));
+    render();
+  } catch (e) { toast(e.message, true); }
+}
+
 // ---------- reports (roadmap) ----------
 async function viewReports(v) {
   if (!S.companies.length) await loadCompanies();
@@ -722,7 +781,9 @@ async function downloadPdf(id, name) {
 async function openWizard() {
   try {
     const r = await api('/api/v1/setup/templates');
-    S.wizard = { step: 1, country: null, templates: r.items, result: null };
+    // Egypt (the program default) is pre-selected; the user can pick another.
+    S.wizard = { step: 1, country: S.defaultCountry || 'EG', templates: r.items, result: null, business: '', activity: '' };
+    if (!S.egBusiness) { try { S.egBusiness = await api('/api/v1/setup/eg-business'); } catch (_) {} }
     renderWizard();
   } catch (e) { toast(e.message, true); }
 }
@@ -745,6 +806,17 @@ function renderWizard() {
       <label>${t('wiz_code')}</label><input id="wiz-code" placeholder="ORCH-${w.country}" dir="ltr">
       <label>${t('wiz_name')}</label><input id="wiz-name" placeholder="${tp.country_ar || ''}">
       <label>${t('wiz_tin')} <span class="muted small">(${esc(LANG === 'ar' ? tp.tin_help_ar : tp.tin_help_en)})</span></label><input id="wiz-tin" placeholder="${esc(tp.tin_example || '')}" dir="ltr">
+      ${w.country === 'EG' && S.egBusiness ? `
+      <label>${t('wiz_business')} <span class="muted small">(${t('wiz_business_help')})</span></label>
+      <select id="wiz-business" onchange="S.wizard.business=this.value;const p=(S.egBusiness.profiles.find((x)=>x.key===this.value)||{});S.wizard.activity=p.activity_code||'';const ae=$('#wiz-activity');if(ae)ae.value=S.wizard.activity;">
+        <option value="">${t('choose')}</option>
+        ${S.egBusiness.profiles.map((p) => `<option value="${p.key}" ${w.business === p.key ? 'selected' : ''}>${esc(LANG === 'ar' ? p.ar : p.en)}</option>`).join('')}
+      </select>
+      <label>${t('wiz_activity')}</label>
+      <select id="wiz-activity" onchange="S.wizard.activity=this.value" dir="ltr">
+        <option value="">${t('choose')}</option>
+        ${S.egBusiness.activities.map((a) => `<option value="${a.code}" ${(w.activity || '') === a.code ? 'selected' : ''}>${esc(a.code)} — ${esc(LANG === 'ar' ? a.ar : a.en)}</option>`).join('')}
+      </select>` : ''}
       <label>${t('wiz_email')}</label><input id="wiz-email" type="email" placeholder="finance@company.com" dir="ltr">
       <label>${t('wiz_phone')}</label><input id="wiz-phone" placeholder="+20…" dir="ltr">
       <div class="small muted" style="margin:10px 0 4px;font-weight:700">${t('wiz_address')}</div>
@@ -782,6 +854,8 @@ async function wizardCreate() {
     code: $('#wiz-code').value.trim(),
     name: $('#wiz-name').value.trim(),
     tax_registration_number: $('#wiz-tin').value.trim(),
+    business_profile: S.wizard.country === 'EG' ? (S.wizard.business || undefined) : undefined,
+    activity_code: S.wizard.country === 'EG' ? (S.wizard.activity || undefined) : undefined,
     alert_email: $('#wiz-email').value.trim(),
     alert_phone: $('#wiz-phone').value.trim(),
     street: $('#wiz-street').value.trim(),
@@ -987,11 +1061,22 @@ async function saveToken() {
 // ---------- boot ----------
 function route() {
   const h = location.hash.replace('#/', '') || 'overview';
-  setView(['overview', 'documents', 'dlq', 'inbound', 'partners', 'mappings', 'reports', 'batches', 'notifications', 'companies', 'odoo', 'audit', 'roadmap'].includes(h) ? h : 'overview');
+  setView(['overview', 'documents', 'dlq', 'inbound', 'partners', 'mappings', 'reports', 'batches', 'notifications', 'companies', 'odoo', 'audit', 'roadmap', 'settings'].includes(h) ? h : 'overview');
 }
 async function boot() {
   applyLang();
   await loadCompanies();
+  // Open the whole program on the default country (Egypt) — pick its first
+  // company as the active filter unless the user already chose one.
+  try {
+    S.appSettings = await api('/api/v1/settings/app');
+    S.defaultCountry = S.appSettings.default_country || 'EG';
+    if (!S.companyFilter) {
+      const def = S.appSettings.default_company_id
+        || (S.companies.find((c) => c.country === S.defaultCountry) || {}).id;
+      if (def) { S.companyFilter = String(def); companySelect(); }
+    }
+  } catch (_) {}
   try { S.demo = await api('/api/v1/demo/state'); $('#worker-count').textContent = S.demo.workers || 2; } catch (_) {}
   route();
 }

@@ -7,7 +7,7 @@ setup wizard (dashboard) or POST /api/v1/setup/company.
 """
 from __future__ import annotations
 
-from . import adapters
+from . import adapters, egypt
 from .validation import TAX_ID_PATTERNS
 
 TEMPLATES: dict[str, dict] = {
@@ -78,6 +78,18 @@ def company_spec_from_template(country: str, body: dict) -> dict:
     if tpl is None:
         raise KeyError(f"No setup template for country '{country}'")
     ad = adapters.get_for_country(country)
+    # Egypt: a business profile pre-selects the ISIC activity code and the B2C
+    # buyer-ID threshold; an explicit activity_code in the body still wins.
+    activity_code = body.get("activity_code") or tpl["activity_code"]
+    validation_overrides = dict(tpl["validation_overrides"])
+    business_profile = None
+    if country == "EG" and body.get("business_profile"):
+        prof = egypt.profile(body["business_profile"])
+        if prof is None:
+            raise KeyError(f"Unknown Egypt business profile '{body['business_profile']}'")
+        business_profile = prof["key"]
+        activity_code = body.get("activity_code") or prof["activity_code"]
+        validation_overrides["buyer_tax_threshold"] = prof["buyer_tax_threshold"]
     return {
         "code": body["code"],
         "name": body["name"],
@@ -85,7 +97,8 @@ def company_spec_from_template(country: str, body: dict) -> dict:
         "country_code": country,
         "tax_registration_number": body["tax_registration_number"],
         "currency": tpl["currency"],
-        "activity_code": body.get("activity_code") or tpl["activity_code"],
+        "activity_code": activity_code,
+        "business_profile": business_profile,
         "branch": body.get("branch", "0"),
         "cert_days": int(body.get("cert_days", 365)),
         # National address (ZATCA KSA-3 seller address / ETA issuer.address).
@@ -96,7 +109,7 @@ def company_spec_from_template(country: str, body: dict) -> dict:
         "region": body.get("region", ""),
         "postal_code": body.get("postal_code", ""),
         "plot_identification": body.get("plot_identification", ""),
-        "validation_overrides": tpl["validation_overrides"],
+        "validation_overrides": validation_overrides,
         "alert_email": body.get("alert_email", ""),
         "alert_phone": body.get("alert_phone", ""),
         "adapter_key": ad.key,

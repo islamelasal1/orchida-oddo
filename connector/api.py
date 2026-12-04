@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import adapters, audit, mapping, notifications, orchestrator, reports, setup_templates, tax_engines, webhooks
+from . import adapters, app_settings, audit, egypt, mapping, notifications, orchestrator, reports, setup_templates, tax_engines, webhooks
 from .models import (
     ApiKey, Archive, AuditEvent, Batch, Company, Document, Job, MappingRule, MockOdooMove, Notification,
     OutboxMessage, PartnerProfile, utcnow,
@@ -326,6 +326,7 @@ def _company_dict(c: Company, session: Session) -> dict:
     return {
         "id": c.id, "code": c.code, "name": c.name, "legal_name": c.legal_name, "country": c.country_code,
         "tax_registration_number": c.tax_registration_number, "currency": c.currency, "branch": c.branch,
+        "activity_code": c.activity_code,
         "adapter": {"key": ad.key, "authority": ad.authority, "name_ar": ad.name_ar, "name_en": ad.name_en, "format": ad.format},
         "cert_expires_at": c.cert_expires_at.isoformat() if c.cert_expires_at else None,
         "cert_days_left": days,
@@ -627,6 +628,44 @@ def tax_calculate(body: dict, request: Request, session: Session = Depends(get_s
 @router.get("/setup/templates")
 def setup_templates_list(p: Principal = Depends(require("viewer"))):
     return {"items": setup_templates.template_list()}
+
+
+@router.get("/setup/eg-business")
+def setup_eg_business(p: Principal = Depends(require("viewer"))):
+    """Egypt business catalog: ISIC activity codes + business profiles."""
+    return egypt.catalog()
+
+
+# --- App settings (default country — Egypt) ----------------------------------
+
+
+@router.get("/settings/app")
+def get_app_settings(request: Request, session: Session = Depends(get_session),
+                     p: Principal = Depends(require("viewer"))):
+    ctx = get_ctx(request)
+    country = app_settings.get_default_country(session, ctx.settings)
+    return {
+        "default_country": country,
+        "supported_countries": app_settings.supported_countries(),
+        "default_company_id": app_settings.default_company_id(session, ctx.settings),
+    }
+
+
+@router.put("/settings/app")
+def put_app_settings(body: dict, request: Request, session: Session = Depends(get_session),
+                     p: Principal = Depends(require("admin"))):
+    country = body.get("default_country")
+    if not country:
+        raise HTTPException(422, "default_country is required")
+    try:
+        country = app_settings.set_default_country(session, country)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    audit.record(session, company_id=None, actor=f"admin:{p.label}", action="default_country_changed",
+                 detail={"default_country": country})
+    session.commit()
+    ctx = get_ctx(request)
+    return {"default_country": country, "default_company_id": app_settings.default_company_id(session, ctx.settings)}
 
 
 @router.post("/setup/company", status_code=201)

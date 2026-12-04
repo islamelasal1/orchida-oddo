@@ -39,6 +39,9 @@ TAX_CODES: dict[str, dict[str, tuple[str, float, str]]] = {
     # Verified against sdk.invoicing.eta.gov.eg/codes/tax-types/.
     "EG": {
         "standard_vat": ("T1", 14.0, "ضريبة القيمة المضافة"),
+        # 5% on machinery/equipment/medical devices used in production
+        # (VAT Law 67/2016 art.3, amended by Law 149/2026); subType V010.
+        "reduced_5": ("T1", 5.0, "ضريبة 5% — آلات ومعدات وأجهزة طبية للإنتاج"),
         "table_percentage": ("T2", 5.0, "ضريبة جدول (نسبية)"),
         "table_fixed": ("T3", 0.0, "ضريبة جدول (ثابتة)"),
         "non_taxable": ("T1", 0.0, "غير خاضعة (T1/V004)"),
@@ -48,6 +51,12 @@ TAX_CODES: dict[str, dict[str, tuple[str, float, str]]] = {
         "withholding": ("T4", 1.0, "خصم تحت حساب الضريبة"),
         "stamp_percentage": ("T5", 0.0, "ضريبة دمغة (نسبية)"),
         "stamp_fixed": ("T6", 0.0, "ضريبة دمغة (ثابتة)"),
+        # Sector-specific levies — the rate varies by venue/product, so it is
+        # supplied per line via `tax_rate` (defaults to 0 until configured).
+        "entertainment": ("T7", 0.0, "ضريبة الملاهي"),
+        "resource_fee": ("T8", 0.0, "رسم تنمية الموارد"),
+        "service_charge": ("T9", 0.0, "رسم الخدمة"),
+        "municipality_fee": ("T10", 0.0, "رسم المحليات"),
     },
     "SA": {
         "standard_vat": ("S", 15.0, "Standard rated"),
@@ -117,6 +126,19 @@ def seed_defaults(session: Session, company_id: int, country: str) -> None:
             rows.append(MappingRule(company_id=company_id, kind="payment", source=source, target=target, label=label))
     session.add_all(rows)
     session.flush()
+    return len(rows)
+
+
+def backfill_defaults(session: Session) -> int:
+    """Idempotently backfill newly-added default mapping keys for existing
+    companies (e.g. new EG tax types added after the company was provisioned).
+    Returns the number of new rows installed across all companies."""
+    from .models import Company
+
+    added = 0
+    for company in list(session.scalars(select(Company))):
+        added += seed_defaults(session, company.id, company.country_code)
+    return added
 
 
 def resolve(session: Session, company_id: int, kind: str, source: str) -> str | None:
@@ -149,12 +171,30 @@ def tax_rate(country: str, tax_key: str) -> float:
     return entry[1] if entry else 0.0
 
 
+def line_rate(country: str, line: dict) -> float:
+    """Effective tax rate for a line.
+
+    A per-line `tax_rate` override wins over the country rate table. This lets
+    schedule tax (T2), sector levies (T7/T9/T10) and any product-specific rate
+    carry their actual percentage, which varies by product/venue rather than
+    being a single national rate.
+    """
+    override = line.get("tax_rate")
+    if override is not None:
+        try:
+            return float(override)
+        except (TypeError, ValueError):
+            pass
+    return tax_rate(country, line.get("tax", "standard_vat"))
+
+
 # Egypt ETA tax subTypes (the exemption/rate qualifier within a tax type).
 # V009 = General Item sales (standard 14%); V001 = Export (zero); V002 = free
 # areas; V003 = exempt; V004 = non-taxable. Table taxes use Tbl01/Tbl02.
 # Source: sdk.invoicing.eta.gov.eg/codes/tax-types/.
 EG_TAX_SUBTYPE: dict[str, str] = {
     "standard_vat": "V009",
+    "reduced_5": "V010",  # "Other Rates" — the 5% production-machinery exception
     "zero": "V001",
     "free_zone": "V002",
     "exempt": "V003",
@@ -168,9 +208,13 @@ EG_TAX_SUBTYPE: dict[str, str] = {
 
 
 def tax_subtype(country: str, tax_key: str) -> str:
-    """Authority subType for a semantic tax key (Egypt only for now)."""
+    """Authority subType for a semantic tax key (Egypt only for now).
+
+    Returns "" for tax types that have no defined subtypes (ETA: subtype must
+    not be supplied for those, e.g. T7 entertainment / T9 service charge).
+    """
     if country == "EG":
-        return EG_TAX_SUBTYPE.get(tax_key, "V009")
+        return EG_TAX_SUBTYPE.get(tax_key, "")
     return ""
 
 
