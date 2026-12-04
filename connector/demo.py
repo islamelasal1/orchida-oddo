@@ -198,6 +198,13 @@ def generate_invoice(session: Session, ctx, company: Company, scenario: str = "o
         "lines": lines,
         "simulate": scenario,
     }
+    # Occasional document-level fees (spec figure 1) so the feature is visible live.
+    if not is_credit and scenario != "invalid" and rng.random() < 0.25:
+        payload["fees"] = [rng.choice([
+            {"name": "رسوم توصيل", "amount": 50.0},
+            {"name": "رسوم خدمة", "amount": 25.0},
+            {"name": "رسوم تغليف", "amount": 15.0, "tax": "zero"},
+        ])]
     return create_outbound(session, ctx, company, payload, actor="odoo:demo")
 
 

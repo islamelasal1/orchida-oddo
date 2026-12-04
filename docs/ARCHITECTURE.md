@@ -52,8 +52,13 @@ actor, from/to states and details. Final states are immutable except the audited
   re-dispatching in-flight ids. The `jobs` table stays the durable source of truth —
   Redis is the dispatch layer, so a Redis flush never loses work (recover re-syncs).
   Enqueues are pushed **after commit** (SQLAlchemy `after_commit` hook) so workers
-  never see uncommitted documents. DB and Redis brokers implement the same protocol;
-  workers are stateless — add nodes horizontally for month-end batch pressure.
+  never see uncommitted documents.
+- **RabbitMQ** (`ORCHIDA_BROKER=rabbitmq` + `ORCHIDA_RABBITMQ_URL`): a durable ready
+  queue + a TTL/dead-letter delayed queue for backoff, with **manual ack** — RabbitMQ
+  requeues unacked messages if a worker/connection dies (crash-safe, no promoter
+  thread needed). pika's BlockingConnection is serialized with a lock.
+- DB, Redis and RabbitMQ all implement the same `Broker` protocol; workers are
+  stateless and broker-agnostic — add nodes horizontally for month-end batch pressure.
 - Retry policy: `delay = base·2^(attempt−1) + U(0, base/2)`, capped (default 300 s),
   max attempts default 5. Validation failures never retry (they would be rejected again);
   transport 5xx/timeouts do; 4xx is permanent.
@@ -182,8 +187,9 @@ install "Orchida Odoo Connector — e-Invoicing"). Configure per company under
 | `ORCHIDA_ADMIN_TOKEN` | `orchida-admin-demo` | Dashboard admin key — change in production |
 | `ORCHIDA_FERNET_KEY` | auto-generated in data dir | At-rest encryption key |
 | `ORCHIDA_WORKERS` | `2` | Background worker threads |
-| `ORCHIDA_BROKER` | `db` | Message broker: `db` (zero-dependency) or `redis` |
+| `ORCHIDA_BROKER` | `db` | Message broker: `db` (zero-dependency), `redis`, or `rabbitmq` |
 | `ORCHIDA_REDIS_URL` | `redis://localhost:6379/0` | Redis broker URL (when `ORCHIDA_BROKER=redis`) |
+| `ORCHIDA_RABBITMQ_URL` | `amqp://guest:guest@localhost:5672/` | RabbitMQ URL (when `ORCHIDA_BROKER=rabbitmq`) |
 | `ORCHIDA_PDF_FONT_DIR` | `/usr/share/fonts/truetype/dejavu` | TTF dir with DejaVuSans(.Bold) for Arabic PDF export |
 | `ORCHIDA_RETRY_BASE` / `ORCHIDA_RETRY_MAX` | `2` / `5` | Backoff base seconds / max attempts |
 | `ORCHIDA_AUTOPILOT` / `ORCHIDA_AUTOPILOT_INTERVAL` | `1` / `7` | Demo traffic generator |
@@ -249,6 +255,28 @@ shows exactly what users would see inside Odoo. Both are replaced by real client
 - **Prometheus metrics.** `GET /metrics` (unauthenticated, text exposition):
   `orchida_documents_total{state=…}`, `orchida_queue_depth`, `orchida_dlq_total`,
   `orchida_notifications_unread`, `orchida_outbox_failed`, `orchida_uptime_seconds`.
-- **Redis broker.** See §3 — `ORCHIDA_BROKER=redis`. The DB queue remains the durable
-  ledger; Redis provides fast dispatch, delayed retries and in-flight recovery across
-  worker nodes. Tested with fakeredis; point `ORCHIDA_REDIS_URL` at real Redis/Valkey.
+- **Redis & RabbitMQ brokers.** See §3 — `ORCHIDA_BROKER=redis|rabbitmq`. The DB queue
+  remains the durable ledger; the broker provides fast dispatch, delayed retries and
+  in-flight recovery across worker nodes. Redis tested with fakeredis, RabbitMQ with a
+  fake pika channel; point `ORCHIDA_REDIS_URL` / `ORCHIDA_RABBITMQ_URL` at real servers.
+
+## 12. Deployment (Docker / Compose)
+
+A production stack is provided: `Dockerfile` + `docker-compose.yml` + `.env.example`.
+
+```bash
+cp .env.example .env          # set a strong ORCHIDA_ADMIN_TOKEN
+docker compose up -d          # connector + PostgreSQL + Redis
+# RabbitMQ instead of Redis:
+docker compose --profile rabbitmq up -d     # and set ORCHIDA_BROKER=rabbitmq in .env
+# Full stack including Odoo 17 with the addon mounted:
+docker compose --profile odoo up -d
+```
+
+- The image installs `.[redis,rabbitmq]` + `psycopg2-binary` and DejaVu fonts (Arabic PDF).
+- Connector data (keys, optional SQLite) persists in the `connector-data` volume; the
+  production DB is PostgreSQL (`postgresql+psycopg2://…`).
+- `HEALTHCHECK` polls `/healthz`. Scale workers with `ORCHIDA_WORKERS` or add nodes
+  running `scripts/worker.py` against the same DB + broker.
+- CI (`.github/workflows/tests.yml`) runs the full pytest suite on Python 3.10/3.11/3.12
+  plus an Odoo-addon Python/XML syntax job on every push and pull request.

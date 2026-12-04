@@ -10,8 +10,12 @@ lost on network slowness or outages" + horizontal worker scaling.
   crash recovery). The DB remains the source of truth for job state/audit; Redis
   carries the dispatch signal so many worker nodes share one queue.
 
-Select with ORCHIDA_BROKER=db|redis and ORCHIDA_REDIS_URL. RabbitMQ can be added
-by implementing the same Broker protocol (pika); the contract is identical.
+* RabbitMQBroker: a true AMQP reliable queue (ready queue + TTL/dead-letter delayed
+  queue + manual ack). RabbitMQ requeues unacked messages on worker/connection death,
+  so it is crash-safe; the DB stays the source of truth.
+
+Select with ORCHIDA_BROKER=db|redis|rabbitmq (+ ORCHIDA_REDIS_URL / ORCHIDA_RABBITMQ_URL).
+All three implement the same Broker protocol; workers are broker-agnostic.
 """
 from __future__ import annotations
 
@@ -208,8 +212,119 @@ class RedisBroker:
         return job
 
 
+# --- RabbitMQ broker --------------------------------------------------------------
+
+
+class RabbitMQBroker:
+    """RabbitMQ-backed reliable queue (spec: Redis / RabbitMQ).
+
+    * ready queue (durable) — workers `basic_get` with manual ack.
+    * delayed queue (durable) with per-message TTL + dead-letter back to ready,
+      so backoff retries become due automatically (no promoter thread needed).
+    * manual ack: an unacked message is requeued by RabbitMQ if the worker/connection
+      dies → crash-safe. The DB `jobs` table remains the durable source of truth.
+
+    pika's BlockingConnection is not thread-safe, so all channel operations are
+    serialized with a lock (the broker is a thin dispatch layer; heavy work runs
+    in the worker handler outside the lock).
+    """
+
+    def __init__(self, connection=None, url: str = "amqp://guest:guest@localhost:5672/", namespace: str = "orchida"):
+        if connection is None:
+            try:
+                import pika  # optional dependency: pip install .[rabbitmq]
+            except ImportError as exc:  # pragma: no cover
+                raise RuntimeError("ORCHIDA_BROKER=rabbitmq requires pika: pip install '.[rabbitmq]'") from exc
+            connection = pika.BlockingConnection(pika.URLParameters(url))
+        self.conn = connection
+        self.ch = connection.channel()
+        self.ns = namespace
+        self.ready = f"{namespace}.ready"
+        self.delayed = f"{namespace}.delayed"
+        self.ch.queue_declare(queue=self.ready, durable=True)
+        self.ch.queue_declare(queue=self.delayed, durable=True, arguments={
+            "x-dead-letter-exchange": "",
+            "x-dead-letter-routing-key": self.ready,
+        })
+        self._lock = threading.RLock()
+        self._pending: dict[int, int] = {}  # job_id -> delivery_tag
+        self._ghost: dict[int, int] = {}
+
+    # lifecycle
+    def start(self) -> None:
+        pass  # RabbitMQ handles delay (TTL) and requeue-on-disconnect natively
+
+    def stop(self) -> None:
+        with self._lock:
+            try:
+                self.conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def recover(self, sessions) -> None:
+        # Unacked messages from a dead connection are already requeued by RabbitMQ.
+        from .queue import recover_stale
+
+        with sessions() as s:
+            recover_stale(s)
+
+    # dispatch
+    def _publish(self, queue: str, job_id: int, ttl_ms: int | None = None) -> None:
+        import pika
+
+        props = pika.BasicProperties(delivery_mode=2, expiration=str(ttl_ms) if ttl_ms is not None else None)
+        self.ch.basic_publish(exchange="", routing_key=queue, body=str(job_id).encode(), properties=props)
+
+    def enqueue(self, job_id: int, run_at: datetime | None) -> None:
+        with self._lock:
+            delay = (_ts(run_at) - time.time()) if run_at is not None else 0
+            if delay > 0:
+                self._publish(self.delayed, job_id, ttl_ms=int(delay * 1000))
+            else:
+                self._publish(self.ready, job_id)
+
+    def schedule(self, job_id: int, run_at: datetime | None) -> None:
+        with self._lock:
+            tag = self._pending.pop(job_id, None)
+            if tag is not None:
+                self.ch.basic_ack(tag)
+            self.enqueue(job_id, run_at)
+
+    def ack(self, job_id: int) -> None:
+        with self._lock:
+            tag = self._pending.pop(job_id, None)
+            if tag is not None:
+                self.ch.basic_ack(tag)
+
+    def claim(self, session: Session, worker: str) -> Job | None:
+        with self._lock:
+            method, _props, body = self.ch.basic_get(queue=self.ready, auto_ack=False)
+            if method is None:
+                return None
+            jid = int(body)
+            job = session.get(Job, jid)
+            if job is None:
+                # row not committed yet — delay briefly, cap ghosts
+                self.ch.basic_ack(method.delivery_tag)
+                self._ghost[jid] = self._ghost.get(jid, 0) + 1
+                if self._ghost[jid] < 40:
+                    self._publish(self.delayed, jid, ttl_ms=500)
+                return None
+            if job.state != "pending":
+                self.ch.basic_ack(method.delivery_tag)  # stale duplicate dispatch
+                return None
+            job.state = "running"
+            job.locked_by = worker
+            job.updated_at = utcnow()
+            session.commit()
+            self._pending[jid] = method.delivery_tag
+            return job
+
+
 def make_broker(settings) -> Broker:
     kind = getattr(settings, "broker", "db")
     if kind == "redis":
         return RedisBroker(url=getattr(settings, "redis_url", "redis://localhost:6379/0"))
+    if kind == "rabbitmq":
+        return RabbitMQBroker(url=getattr(settings, "rabbitmq_url", "amqp://guest:guest@localhost:5672/"))
     return DBBroker()

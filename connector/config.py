@@ -26,8 +26,9 @@ class Settings:
     webhook_max_skew_seconds: int = 300
 
     # Workers / queue -----------------------------------------------------
-    broker: str = field(default_factory=lambda: os.environ.get("ORCHIDA_BROKER", "db"))  # db | redis
+    broker: str = field(default_factory=lambda: os.environ.get("ORCHIDA_BROKER", "db"))  # db | redis | rabbitmq
     redis_url: str = field(default_factory=lambda: os.environ.get("ORCHIDA_REDIS_URL", "redis://localhost:6379/0"))
+    rabbitmq_url: str = field(default_factory=lambda: os.environ.get("ORCHIDA_RABBITMQ_URL", "amqp://guest:guest@localhost:5672/"))
     worker_count: int = field(default_factory=lambda: int(os.environ.get("ORCHIDA_WORKERS", "2")))
     poll_interval: float = 0.25
     retry_base_seconds: float = field(default_factory=lambda: float(os.environ.get("ORCHIDA_RETRY_BASE", "2")))

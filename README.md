@@ -109,6 +109,15 @@ ORCHIDA_TLS_CERT=/etc/orchida/client.pem ORCHIDA_TLS_KEY=/etc/orchida/client.key
 python3 -m uvicorn connector.app:create_app --factory --host 0.0.0.0 --port 8000
 ```
 
+### One-command deployment (Docker)
+
+```bash
+cp .env.example .env                       # set a strong ORCHIDA_ADMIN_TOKEN
+docker compose up -d                       # connector + PostgreSQL + Redis
+docker compose --profile rabbitmq up -d    # RabbitMQ broker (set ORCHIDA_BROKER=rabbitmq)
+docker compose --profile odoo up -d        # also run Odoo 17 with the addon mounted
+```
+
 Install `odoo_addon/orchida_connector` in Odoo 17, then set **Settings → Accounting →
 Orchida e-Invoicing Connector**: connector URL, company integration key, company code and
 webhook secret. Posted invoices/credit notes flow automatically; status appears on each
@@ -136,7 +145,8 @@ Production notification delivery: set `ORCHIDA_SMTP_HOST/PORT/USER/PASSWORD/FROM
 
 | Feature | Where |
 |---|---|
-| **Redis message broker** | `ORCHIDA_BROKER=redis` + `ORCHIDA_REDIS_URL` — ready list, delayed retries (ZSET), in-flight recovery; DB stays the durable ledger (`connector/brokers.py`) |
+| **Redis & RabbitMQ brokers** | `ORCHIDA_BROKER=redis\|rabbitmq` — reliable dispatch, delayed retries, crash recovery; DB stays the durable ledger (`connector/brokers.py`). Redis via ZSET, RabbitMQ via TTL/dead-letter + manual ack |
+| **One-command deployment** | `Dockerfile` + `docker-compose.yml` (connector + PostgreSQL + Redis, optional RabbitMQ & Odoo 17) + `.env.example`; CI runs the suite on Python 3.10–3.12 |
 | **Idempotent posting hook** | Re-posting the same Odoo move returns `200 {duplicate:true}` — no duplicate records; a rejected/DLQ replay auto-resends the same document |
 | **Partner fix & resend** | Dashboard → Partner profiles: edit tax ID/type, then one click resends all that partner's DLQ documents (`PUT /partners/…`, `POST …/fix-resend`) |
 | **PDF invoice export** | Document drawer → Download PDF; `GET /api/v1/documents/{id}/pdf` — shaped Arabic, QR, signature block (fpdf2 + DejaVu) |

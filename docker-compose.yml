@@ -1,0 +1,89 @@
+# Orchida Odoo Connector — production stack.
+#
+#   docker compose up -d                 # connector + PostgreSQL + Redis
+#   docker compose --profile rabbitmq up # use RabbitMQ instead (set ORCHIDA_BROKER below)
+#   docker compose --profile odoo up     # also run Odoo 17 with the addon mounted
+#
+# Set a strong ORCHIDA_ADMIN_TOKEN (and optionally ORCHIDA_FERNET_KEY) in a .env file.
+
+services:
+  connector:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      ORCHIDA_DEMO: "0"
+      ORCHIDA_TRANSPORT: http
+      ORCHIDA_BASE_URL: ${ORCHIDA_BASE_URL:-https://api.orchidatax.com}
+      ORCHIDA_DATABASE_URL: postgresql+psycopg2://orchida:orchida@db:5432/orchida
+      ORCHIDA_BROKER: ${ORCHIDA_BROKER:-redis}
+      ORCHIDA_REDIS_URL: redis://redis:6379/0
+      ORCHIDA_RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      ORCHIDA_ADMIN_TOKEN: ${ORCHIDA_ADMIN_TOKEN:?set a strong ORCHIDA_ADMIN_TOKEN in .env}
+      ORCHIDA_FERNET_KEY: ${ORCHIDA_FERNET_KEY:-}
+      ORCHIDA_WORKERS: ${ORCHIDA_WORKERS:-4}
+      ORCHIDA_TLS_CERT: ${ORCHIDA_TLS_CERT:-}
+      ORCHIDA_TLS_KEY: ${ORCHIDA_TLS_KEY:-}
+    volumes:
+      - connector-data:/data
+    depends_on:
+      - db
+      - redis
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: orchida
+      POSTGRES_PASSWORD: orchida
+      POSTGRES_DB: orchida
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  # Optional: RabbitMQ broker (docker compose --profile rabbitmq up).
+  # Then set ORCHIDA_BROKER=rabbitmq in .env.
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    profiles: ["rabbitmq"]
+    ports:
+      - "15672:15672"
+    restart: unless-stopped
+
+  # Optional: full stack with Odoo 17 (docker compose --profile odoo up).
+  odoo:
+    image: odoo:17
+    profiles: ["odoo"]
+    ports:
+      - "8069:8069"
+    depends_on:
+      - odoo-db
+    environment:
+      HOST: odoo-db
+      USER: odoo
+      PASSWORD: odoo
+    volumes:
+      - odoo-data:/var/lib/odoo
+      - ./odoo_addon/orchida_connector:/mnt/extra-addons/orchida_connector:ro
+    restart: unless-stopped
+
+  odoo-db:
+    image: postgres:16-alpine
+    profiles: ["odoo"]
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: odoo
+      POSTGRES_DB: postgres
+    volumes:
+      - odoo-db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  connector-data:
+  db-data:
+  odoo-data:
+  odoo-db-data:

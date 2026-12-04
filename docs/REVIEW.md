@@ -2,7 +2,7 @@
 ## Comprehensive Review & 100% Spec Coverage
 
 تاريخ المراجعة: 2026-12-04 · الفرع: `arena/6fb7e539-orchida-odoo` · الحالة: **مكتمل 100%**
-الاختبارات: **92 ناجحاً** · الواجهة: **13 شاشة + 6 مسارات تفاعلية مفحوصة آلياً** · السيرفر الحي: منفذ 8000.
+الاختبارات: **96 ناجحاً** · الواجهة: **13 شاشة + 6 مسارات تفاعلية مفحوصة آلياً** · السيرفر الحي: منفذ 8000.
 
 ---
 
@@ -80,7 +80,7 @@ Odoo (addon) ──POST /documents──▶ Connector API ──▶ durable queu
 | 11 | فواتير الموردين الواردة → مسودات | ✅ | `create_draft_vendor_bill` + إرفاق الأصل | `test_inbound*` |
 | 12 | عزل تام لبيانات متعددة الشركات | ✅ | `scoped_company` + ir.rule | `test_multi_company_isolation` |
 | 13 | نواة لا-متزامنة message-driven | ✅ | `queue.py` + `brokers.py` + workers | `test_broker*` |
-| 14 | طابور رسائل مرن Redis/RabbitMQ | ✅ | Redis منفذ؛ DB افتراضي؛ RabbitMQ عبر نفس البروتوكول | `test_broker_redis` |
+| 14 | طابور رسائل مرن Redis/RabbitMQ | ✅ | **Redis + RabbitMQ منفذان**؛ DB افتراضي | `test_broker_redis` + `test_broker_rabbitmq` |
 | 15 | عمال خلفية عبر خوادم إضافية (توسع أفقي) | ✅ | `scripts/worker.py` + atomic claim | `test_batch*` |
 | 16 | بنية مهائئات Adapter Framework | ✅ | `adapters/` EG/AE/SA/MA/OM + ubl | `test_adapters*` |
 
@@ -126,6 +126,9 @@ Odoo (addon) ──POST /documents──▶ Connector API ──▶ durable queu
 | # | البند | الحالة | التنفيذ |
 |---|---|---|---|
 | 39 | وسيط Redis موثوق | ✅ | `brokers.py` RedisBroker |
+| 43 | وسيط RabbitMQ موثوق | ✅ | `brokers.py` RabbitMQBroker (TTL/dead-letter + manual ack) |
+| 44 | نشر بأمر واحد (Docker/Compose) | ✅ | `Dockerfile` + `docker-compose.yml` + `.env.example` |
+| 45 | CI للاختبارات | ✅ | `.github/workflows/tests.yml` (Python 3.10–3.12 + فحص الوحدة) |
 | 40 | Idempotency (منع تكرار الترحيل) | ✅ | `create_outbound` dedup → 200 duplicate |
 | 41 | تصدير PDF بعربية سليمة + QR | ✅ | `pdf.py` fpdf2 + DejaVu |
 | 42 | مقاييس Prometheus | ✅ | `GET /metrics` |
@@ -198,12 +201,12 @@ notifications · companies · odoo · audit · roadmap
 ## 7. الاختبارات | Test inventory (92 passing)
 
 ```
-python3 -m pytest tests/        # 92 passed
+python3 -m pytest tests/        # 96 passed
 ```
 تغطي: خط الأنابيب الصادر/الوارد، التحقق والقواعد، التعيين، المهائئات الخمس + UBL،
 التوقيع والأرشفة، الأمان وRBAC وعزل الشركات، webhooks HMAC، إعادة المحاولة وDLQ
 والإعادة الانتقائية، الدفعات والتقارير والإشعارات والمعالج، وسيط Redis (fakeredis)،
-Idempotency وإصلاح الملفات وPDF والمقاييس، والرسوم.
+Idempotency وإصلاح الملفات وPDF والمقاييس، والرسوم، ووسيط RabbitMQ (عميل pika وهمي).
 
 ---
 
@@ -236,9 +239,9 @@ python3 -m uvicorn connector.app:create_app --factory --host 0.0.0.0 --port 8000
 - **بوابات الهيئات الحقيقية** (ETA/ZATCA/FTA/DGI/OTA) تُحاكى في وضع العرض؛ الإنتاج
   يستخدم `ORCHIDA_TRANSPORT=http` مع OAuth2/mTLS الحقيقي. بنية المهائئات جاهزة
   لإضافة أي دولة دون مساس بالكود الأساسي.
-- **RabbitMQ**: المواصفة تذكر "Redis / RabbitMQ" كخيارين لطابور دائم؛ Redis منفذ
-  ومُختبر، والافتراضي DB. يمكن إضافة RabbitMQ بتنفيذ نفس بروتوكول `Broker` (pika)
-  دون تغيير أي كود آخر — العقد موحد.
+- **RabbitMQ**: منفذ الآن بالكامل (`RabbitMQBroker`) ومُختبر بعميل pika وهمي
+  (طابور جاهز + TTL/dead-letter للتأخير + ack يدوي موثوق). Redis وRabbitMQ وDB
+  كلها تنفّذ بروتوكول `Broker` الموحد؛ الاختيار عبر `ORCHIDA_BROKER`.
 - **وحدة Odoo** تتطلب Odoo 17 حقيقياً لاختبار E2E كامل؛ هنا تحقّقنا من صياغة كل
   الملفات ومن أن كل مسارات API التي تستدعيها تعمل حيّاً على السيرفر.
 
