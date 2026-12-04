@@ -17,10 +17,15 @@ dependencies = [
     "jsonschema>=4.21",
     "cryptography>=42.0",
     "httpx>=0.27",
+    "fpdf2>=2.7",
+    "arabic-reshaper>=3.0",
+    "python-bidi>=0.4",
+    "qrcode>=7.4",
+    "pillow>=10.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "fakeredis>=2.20"]
 # Production message brokers (see docs/ARCHITECTURE.md). The default durable
 # queue is database-backed and needs no extra services.
 redis = ["redis>=5.0"]

@@ -19,6 +19,9 @@ from .security import (
 )
 from .state import DLQ_STATES, DocState
 
+import time as _time
+_STARTED_AT = _time.time()
+
 router = APIRouter(prefix="/api/v1")
 
 
@@ -117,8 +120,10 @@ def post_document(body: dict, request: Request, session: Session = Depends(get_s
     if not body.get("name") or not body.get("lines"):
         raise HTTPException(422, "name and lines are required")
     doc = orchestrator.create_outbound(session, ctx, company, body, actor=f"odoo:{p.label}")
+    duplicate = getattr(doc, "_orchida_duplicate", False)
     session.commit()
-    return {"document_id": doc.id, "state": doc.state, "odoo_id": doc.odoo_id}
+    payload = {"document_id": doc.id, "state": doc.state, "odoo_id": doc.odoo_id, "duplicate": duplicate}
+    return JSONResponse(status_code=200 if duplicate else 202, content=payload)
 
 
 @router.get("/documents")
@@ -187,6 +192,23 @@ def dead_letter(request: Request, company_id: int | None = None, session: Sessio
         stmt = stmt.where(Document.company_id == company_id)
     rows = session.scalars(stmt.limit(200)).all()
     return {"items": [_doc_dict(d) for d in rows]}
+
+
+@router.get("/documents/{doc_id}/pdf")
+def document_pdf(doc_id: str, request: Request, session: Session = Depends(get_session),
+                 p: Principal = Depends(require("viewer"))):
+    """Printable bilingual PDF copy of the e-invoice (with QR + signature info)."""
+    from .pdf import render_invoice_pdf
+
+    doc = _get_doc(session, p, doc_id)
+    company = session.get(Company, doc.company_id)
+    try:
+        content = render_invoice_pdf(session, company, doc)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in doc.name)
+    return Response(content=content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="invoice_{safe}.pdf"'})
 
 
 @router.get("/archives/{doc_id}")
@@ -411,6 +433,60 @@ def get_partners(company_id: int, session: Session = Depends(get_session), p: Pr
          "country": r.country_code, "buyer_type": r.buyer_type, "address": r.address, "issues": r.issues or []}
         for r in rows
     ]}
+
+
+@router.put("/partners/{company_id}/{partner_id}")
+def update_partner(company_id: int, partner_id: int, body: dict, request: Request,
+                   session: Session = Depends(get_session), p: Principal = Depends(require("accountant"))):
+    """Customize a customer/supplier tax profile (spec figure 3)."""
+    company_id = scoped_company(p, session, company_id)
+    profile = session.get(PartnerProfile, partner_id)
+    if profile is None or (company_id is not None and profile.company_id != company_id):
+        raise HTTPException(404, "Partner profile not found")
+    changed = {}
+    for k in ("name", "tax_id", "buyer_type", "address", "email", "country_code"):
+        if k in body:
+            setattr(profile, k, body[k])
+            changed[k] = body[k]
+    if "buyer_type" in changed and changed["buyer_type"] not in ("business", "person", "foreign"):
+        raise HTTPException(422, "buyer_type must be business/person/foreign")
+    profile.issues = [] if profile.tax_id else [{"code": "missing_tax_id", "message": "الرقم الضريبي غير مسجل"}]
+    audit.record(session, company_id=profile.company_id, actor=f"{p.role}:{p.label}", action="partner_updated",
+                 detail={"partner_id": profile.id, **changed})
+    session.commit()
+    return {"id": profile.id, "tax_id": profile.tax_id, "issues": profile.issues}
+
+
+@router.post("/partners/{company_id}/{partner_id}/fix-resend")
+def partner_fix_resend(company_id: int, partner_id: int, request: Request,
+                       session: Session = Depends(get_session), p: Principal = Depends(require("accountant"))):
+    """Fix the partner's tax ID and selectively resend every DLQ document that
+    belongs to this partner — one action, no duplicate records."""
+    ctx = get_ctx(request)
+    company_id = scoped_company(p, session, company_id)
+    profile = session.get(PartnerProfile, partner_id)
+    if profile is None or (company_id is not None and profile.company_id != company_id):
+        raise HTTPException(404, "Partner profile not found")
+    if not profile.tax_id:
+        raise HTTPException(422, "Set the partner tax_id first (PUT the profile)")
+    dlq = session.scalars(
+        select(Document).where(Document.company_id == profile.company_id,
+                               Document.state.in_([s.value for s in DLQ_STATES]))
+    ).all()
+    resent = []
+    for d in dlq:
+        partner = (d.payload or {}).get("partner", {})
+        matches = (profile.odoo_partner_id is not None and partner.get("odoo_id") == profile.odoo_partner_id) \
+            or (partner.get("name") == profile.name)
+        if matches:
+            orchestrator.selective_resend(session, ctx, d, actor=f"{p.role}:{p.label}",
+                                          corrections={"partner_vat": profile.tax_id})
+            resent.append(d.id)
+    profile.issues = []
+    audit.record(session, company_id=profile.company_id, actor=f"{p.role}:{p.label}", action="partner_fix_resend",
+                 detail={"partner_id": profile.id, "resent": resent})
+    session.commit()
+    return {"resent": len(resent), "document_ids": resent}
 
 
 # --- Simulated Odoo view (demo) ---------------------------------------------------------
@@ -787,3 +863,28 @@ def demo_state(request: Request, p: Principal = Depends(require("viewer"))):
 @router.get("/me")
 def me(p: Principal = Depends(get_principal)):
     return {"role": p.role, "company_id": p.company_id, "label": p.label}
+
+
+@router.get("/metrics")
+def metrics(session: Session = Depends(get_session)):
+    """Prometheus-format operational metrics (scrape endpoint, read-only)."""
+    lines = ["# HELP orchida_documents_total Documents by state", "# TYPE orchida_documents_total gauge"]
+    for state, n in session.execute(select(Document.state, func.count(Document.id)).group_by(Document.state)).all():
+        lines.append(f'orchida_documents_total{{state="{state}"}} {n}')
+    queue_depth = session.scalar(select(func.count(Job.id)).where(Job.state.in_(["pending", "running"]))) or 0
+    dlq = session.scalar(select(func.count(Document.id)).where(Document.state.in_([s.value for s in DLQ_STATES]))) or 0
+    unread = session.scalar(select(func.count(Notification.id)).where(Notification.read.is_(False))) or 0
+    outbox_failed = session.scalar(select(func.count(OutboxMessage.id)).where(OutboxMessage.status == "failed")) or 0
+    lines += [
+        "# HELP orchida_queue_depth Pending/running jobs", "# TYPE orchida_queue_depth gauge",
+        f"orchida_queue_depth {queue_depth}",
+        "# HELP orchida_dlq_total Rejected/dead-letter documents", "# TYPE orchida_dlq_total gauge",
+        f"orchida_dlq_total {dlq}",
+        "# HELP orchida_notifications_unread Unread in-app notifications", "# TYPE orchida_notifications_unread gauge",
+        f"orchida_notifications_unread {unread}",
+        "# HELP orchida_outbox_failed Failed email/SMS deliveries", "# TYPE orchida_outbox_failed gauge",
+        f"orchida_outbox_failed {outbox_failed}",
+        "# HELP orchida_uptime_seconds Process uptime", "# TYPE orchida_uptime_seconds gauge",
+        f"orchida_uptime_seconds {round(_time.time() - _STARTED_AT, 1)}",
+    ]
+    return Response(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4; charset=utf-8")

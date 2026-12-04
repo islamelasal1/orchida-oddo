@@ -79,6 +79,11 @@ const I18N = {
     act_batch_created: 'إنشاء دفعة', act_batch_completed: 'اكتمال دفعة', act_notification: 'إشعار',
     act_report_generated: 'توليد تقرير', act_validation_rules_updated: 'تحديث قواعد التحقق', act_company_updated: 'تحديث شركة',
     ev_rejection: 'رفض ضريبي', ev_dead_letter: 'احتجاز DLQ', ev_cert_expiry: 'انتهاء شهادة', ev_batch_completed: 'اكتمال دفعة',
+    nav_partners: 'ملفات العملاء', partners_hint: 'تخصيص الملفات الضريبية للعملاء لاجتياز الفحص الرقابي (شكل 3)',
+    partner_type: 'النوع', partner_issues: 'ملاحظات', partner_fix_resend: 'إصلاح وإعادة إرسال المرفوضات',
+    partner_edit: 'تعديل الملف', partner_saved: 'تم حفظ الملف ✓', partner_resent: 'أعيد إرسال المستندات المتأثرة ✓',
+    partner_no_tax: 'بدون رقم ضريبي', download_pdf: 'تحميل PDF', buyer_type_business: 'شركة', buyer_type_person: 'فرد', buyer_type_foreign: 'أجنبي',
+    act_partner_updated: 'تحديث ملف عميل', act_partner_fix_resend: 'إصلاح وإعادة إرسال', act_duplicate_ignored: 'تجاهل تكرار',
   },
   en: {
     brand_sub: 'Odoo e-Invoicing Connector', live: 'Live', async_core: 'Async core', workers: 'workers', webhooks_on: 'Webhooks on',
@@ -156,6 +161,11 @@ const I18N = {
     act_batch_created: 'Batch created', act_batch_completed: 'Batch completed', act_notification: 'Notification',
     act_report_generated: 'Report generated', act_validation_rules_updated: 'Validation rules updated', act_company_updated: 'Company updated',
     ev_rejection: 'Tax rejection', ev_dead_letter: 'DLQ hold', ev_cert_expiry: 'Certificate expiry', ev_batch_completed: 'Batch completed',
+    nav_partners: 'Partner profiles', partners_hint: 'Customize customer tax profiles to pass regulatory checks (spec figure 3)',
+    partner_type: 'Type', partner_issues: 'Issues', partner_fix_resend: 'Fix & resend rejected docs',
+    partner_edit: 'Edit profile', partner_saved: 'Profile saved ✓', partner_resent: 'Affected documents resent ✓',
+    partner_no_tax: 'No tax ID', download_pdf: 'Download PDF', buyer_type_business: 'Business', buyer_type_person: 'Individual', buyer_type_foreign: 'Foreign',
+    act_partner_updated: 'Partner profile updated', act_partner_fix_resend: 'Partner fix & resend', act_duplicate_ignored: 'Duplicate ignored',
   },
 };
 let LANG = localStorage.getItem('orchida_lang') || 'ar';
@@ -175,7 +185,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const fmtNum = (n, d = 2) => (n == null ? '—' : Number(n).toLocaleString(LANG === 'ar' ? 'en-EG' : 'en-US', { maximumFractionDigits: d }));
 const fmtTime = (iso) => (iso ? new Date(iso + (iso.endsWith('Z') ? '' : 'Z')).toLocaleTimeString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—');
 const fmtDate = (iso) => (iso ? new Date(iso + (iso.endsWith('Z') ? '' : 'Z')).toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—');
-const FLAGS = { EG: '🇪🇬', AE: '🇦', SA: '🇦', MA: '🇲🇦', OM: '🇴🇲' };
+const FLAGS = { EG: '🇪🇬', AE: '🇦🇪', SA: '🇸🇦', MA: '🇲🇦', OM: '🇴🇲' };
 const chip = (st) => `<span class="chip st-${esc(st)}">${esc(t('st_' + st) || st)}</span>`;
 const companyName = (id) => (S.companies.find((c) => c.id === id) || {}).name || `#${id}`;
 
@@ -246,7 +256,7 @@ async function render() {
   const v = $('#view');
   const fn = { overview: viewOverview, documents: viewDocuments, dlq: viewDlq, inbound: viewInbound,
     mappings: viewMappings, reports: viewReports, batches: viewBatches, notifications: viewNotifications,
-    companies: viewCompanies, odoo: viewOdoo, audit: viewAudit, roadmap: viewRoadmap }[S.view];
+    partners: viewPartners, companies: viewCompanies, odoo: viewOdoo, audit: viewAudit, roadmap: viewRoadmap }[S.view];
   try { await fn(v); } catch (e) { if (e.message !== t('invalid_token')) v.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
@@ -640,6 +650,72 @@ async function pollBell() {
   try { const r = await api('/api/v1/notifications?unread_only=true&limit=1'); updateBell(r.unread); } catch (_) {}
 }
 
+// ---------- partner profiles (spec figure 3) ----------
+async function viewPartners(v) {
+  if (!S.companies.length) await loadCompanies();
+  const cid = S.companyFilter || (S.companies[0] && S.companies[0].id);
+  if (!cid) { v.innerHTML = `<div class="empty">—</div>`; return; }
+  const r = await api(`/api/v1/partners/${cid}`);
+  const typeLabel = { business: t('buyer_type_business'), person: t('buyer_type_person'), foreign: t('buyer_type_foreign') };
+  v.innerHTML = `
+  <div class="filters">
+    <select onchange="S.companyFilter=this.value;render()">${S.companies.map((c) => `<option value="${c.id}" ${String(c.id) === String(cid) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+    <span class="muted small">${t('partners_hint')}</span>
+  </div>
+  ${r.items.length ? `<div class="table-wrap"><table><thead><tr>
+    <th>${t('partner')}</th><th>${t('buyer_vat')}</th><th>${t('partner_type')}</th><th>${t('country')}</th>
+    <th>${t('partner_issues')}</th><th></th></tr></thead><tbody>
+    ${r.items.map((p) => `<tr>
+      <td><b>${esc(p.name)}</b><div class="muted small mono">Odoo #${p.odoo_partner_id ?? '—'}</div></td>
+      <td class="mono">${p.tax_id ? esc(p.tax_id) : `<span style="color:var(--red)">${t('partner_no_tax')}</span>`}</td>
+      <td>${esc(typeLabel[p.buyer_type] || p.buyer_type)}</td>
+      <td class="mono small">${esc(p.country)}</td>
+      <td>${(p.issues || []).length ? `<span class="chip st-rejected">${esc(p.issues.map((i) => i.message || i.code).join('، '))}</span>` : '<span class="chip st-accepted">✓</span>'}</td>
+      <td style="white-space:nowrap">
+        <button class="btn btn-sm" onclick='editPartner(${JSON.stringify(p).replace(/'/g, "&#39;")})'>✎ ${t('partner_edit')}</button>
+        ${(p.issues || []).length ? '' : `<button class="btn btn-sm btn-primary" onclick="partnerFixResend(${cid},${p.id})">⟳ ${t('partner_fix_resend')}</button>`}
+      </td></tr>`).join('')}
+  </tbody></table></div>` : `<div class="empty">—</div>`}`;
+}
+function editPartner(p) {
+  showModal(`<h3>👥 ${t('partner_edit')} — ${esc(p.name)}</h3>
+    <div class="wiz-form">
+      <label>${t('buyer_vat')}</label><input id="pt-tax" value="${esc(p.tax_id || '')}" dir="ltr">
+      <label>${t('partner_type')}</label>
+      <select id="pt-type" style="width:100%">
+        ${['business', 'person', 'foreign'].map((x) => `<option value="${x}" ${p.buyer_type === x ? 'selected' : ''}>${t('buyer_type_' + x)}</option>`).join('')}
+      </select>
+      <label>${t('partner')}</label><input id="pt-name" value="${esc(p.name)}">
+    </div>
+    <button class="btn btn-primary" style="width:100%;margin-top:12px" onclick="savePartner(${p.company_id || S.companyFilter || (S.companies[0] && S.companies[0].id)},${p.id})">${t('save')}</button>`);
+}
+async function savePartner(cid, pid) {
+  try {
+    await api(`/api/v1/partners/${cid}/${pid}`, { method: 'PUT', body: {
+      tax_id: $('#pt-tax').value.trim(), buyer_type: $('#pt-type').value, name: $('#pt-name').value.trim() } });
+    toast(t('partner_saved')); closeModal(); render();
+  } catch (e) { toast(e.message, true); }
+}
+async function partnerFixResend(cid, pid) {
+  try {
+    const r = await api(`/api/v1/partners/${cid}/${pid}/fix-resend`, { method: 'POST' });
+    toast(`${t('partner_resent')} (${r.resent})`);
+    setTimeout(render, 600);
+  } catch (e) { toast(e.message, true); }
+}
+async function downloadPdf(id, name) {
+  try {
+    const res = await fetch(`/api/v1/documents/${id}/pdf`, { headers: { 'X-API-Key': S.token } });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `invoice_${String(name).replace(/[^\w-]/g, '_')}.pdf`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) { toast(e.message, true); }
+}
+
 // ---------- setup wizard (roadmap) ----------
 async function openWizard() {
   try {
@@ -791,6 +867,7 @@ async function openDoc(id, focusFix = false) {
       <span class="k">${t('attempts')}</span><span class="v num">${d.attempts || 0}</span>
       <span class="k">${t('created')}</span><span class="v mono small">${fmtDate(d.created_at)} ${fmtTime(d.created_at)}</span>
     </div>
+    <div style="margin:10px 0"><button class="btn btn-sm" onclick="downloadPdf('${d.id}','${esc(d.name)}')">⬇ ${t('download_pdf')}</button></div>
     ${inDlq ? `<div class="fix-box" id="fix-box">
       <div class="section-title" style="margin:0 0 9px">🛠 ${t('fix_resend')}</div>
       <label>${t('buyer_vat')}</label><input id="fix-vat" value="${esc(d.partner_tax_id || '')}" placeholder="455128901">
@@ -888,7 +965,7 @@ async function saveToken() {
 // ---------- boot ----------
 function route() {
   const h = location.hash.replace('#/', '') || 'overview';
-  setView(['overview', 'documents', 'dlq', 'inbound', 'mappings', 'reports', 'batches', 'notifications', 'companies', 'odoo', 'audit', 'roadmap'].includes(h) ? h : 'overview');
+  setView(['overview', 'documents', 'dlq', 'inbound', 'partners', 'mappings', 'reports', 'batches', 'notifications', 'companies', 'odoo', 'audit', 'roadmap'].includes(h) ? h : 'overview');
 }
 async function boot() {
   applyLang();

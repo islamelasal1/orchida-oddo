@@ -12,7 +12,7 @@ from .validation import TAX_ID_PATTERNS
 
 TEMPLATES: dict[str, dict] = {
     "EG": {
-        "country": "EG", "country_ar": "مصر", "country_en": "Egypt", "flag": "🇪",
+        "country": "EG", "country_ar": "مصر", "country_en": "Egypt", "flag": "🇪🇬",
         "authority": "ETA", "currency": "EGP", "activity_code": "4620",
         "tin_pattern": TAX_ID_PATTERNS["EG"], "tin_example": "300125478912",
         "tin_help_ar": "الرقم الضريبي المصري: 9 إلى 15 رقماً",
@@ -22,7 +22,7 @@ TEMPLATES: dict[str, dict] = {
         "notes_en": "ETA JSON e-invoice, EGS/GS1 item codes, EGP 500 buyer-ID threshold for individuals.",
     },
     "AE": {
-        "country": "AE", "country_ar": "الإمارات", "country_en": "United Arab Emirates", "flag": "🇦",
+        "country": "AE", "country_ar": "الإمارات", "country_en": "United Arab Emirates", "flag": "🇦🇪",
         "authority": "FTA", "currency": "AED", "activity_code": "5190",
         "tin_pattern": TAX_ID_PATTERNS["AE"], "tin_example": "100234567800003",
         "tin_help_ar": "TRN الإماراتي: 15 رقماً يبدأ بـ 1",
@@ -42,7 +42,7 @@ TEMPLATES: dict[str, dict] = {
         "notes_en": "UBL 2.1 Fatoora (phase 2), standard VAT 15%.",
     },
     "MA": {
-        "country": "MA", "country_ar": "المغرب", "country_en": "Morocco", "flag": "🇲",
+        "country": "MA", "country_ar": "المغرب", "country_en": "Morocco", "flag": "🇲🇦",
         "authority": "DGI", "currency": "MAD", "activity_code": "4620",
         "tin_pattern": TAX_ID_PATTERNS["MA"], "tin_example": "12345678",
         "tin_help_ar": "المعرّف الضريبي المغربي: 7 إلى 8 أرقام",

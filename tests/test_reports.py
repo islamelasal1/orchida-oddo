@@ -11,7 +11,7 @@ def seed_docs(env, company_id):
         orchestrator.create_outbound(s, env.ctx, c, invoice_payload(odoo_id=501, name="R/001"))
         orchestrator.create_outbound(s, env.ctx, c, invoice_payload(odoo_id=502, name="R/002", move_type="out_refund"))
         bad = invoice_payload(odoo_id=503, name="R/003")
-        bad["partner"]["vat"] = ""
+        bad["partner"] = {**bad["partner"], "odoo_id": 999, "vat": ""}  # unknown partner → stays DLQ
         orchestrator.create_outbound(s, env.ctx, c, bad)  # dead-letter: excluded by default
         s.commit()
     drain_jobs(env)

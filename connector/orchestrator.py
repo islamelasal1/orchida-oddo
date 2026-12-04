@@ -37,6 +37,7 @@ class Context:
     sessions: sessionmaker
     orchida: object  # OrchidaTransport
     odoo: object  # OdooClient
+    broker: object = None  # message broker (DB default / Redis)
 
 
 # --- Normalization ---------------------------------------------------------
@@ -137,7 +138,34 @@ def upsert_partner(session: Session, company: Company, partner: dict) -> Partner
 
 def create_outbound(session: Session, ctx: Context, company: Company, payload: dict, actor: str = "odoo",
                     batch_id: str | None = None) -> Document:
+    # Idempotency: one connector document per Odoo move. Re-posting the same
+    # move (addon retry / network replay) never duplicates records — in-flight
+    # or accepted docs are returned as-is; rejected/DLQ docs are selectively
+    # resent on the same record.
+    odoo_id = payload.get("odoo_id")
+    if odoo_id is not None:
+        existing = session.scalar(
+            select(Document)
+            .where(Document.company_id == company.id, Document.odoo_id == odoo_id, Document.direction == "outbound")
+            .order_by(Document.created_at.desc())
+            .limit(1)
+        )
+        if existing is not None:
+            if existing.state in {s.value for s in DLQ_STATES}:
+                selective_resend(session, ctx, existing, actor=f"{actor}:replay")
+                existing._orchida_duplicate = True  # type: ignore[attr-defined]
+            else:
+                audit.record(session, company_id=company.id, document_id=existing.id, actor=actor,
+                             action="duplicate_ignored", detail={"odoo_id": odoo_id, "state": existing.state})
+                existing._orchida_duplicate = True  # type: ignore[attr-defined]
+            return existing
     canonical, _meta = normalize(company, payload)
+    # Partner tax profiles (spec figure 3): a VAT customized once on the profile
+    # backfills future documents that arrive without it — fix once, pass forever.
+    profile = upsert_partner(session, company, canonical["partner"])
+    if not canonical["partner"].get("vat") and profile.tax_id:
+        canonical["partner"]["vat"] = profile.tax_id
+        payload.setdefault("partner", {})["vat"] = profile.tax_id
     doc = Document(
         id=str(uuid.uuid4()),
         company_id=company.id,
@@ -158,11 +186,10 @@ def create_outbound(session: Session, ctx: Context, company: Company, payload: d
     )
     session.add(doc)
     session.flush()
-    upsert_partner(session, company, canonical["partner"])
     audit.record(session, company_id=company.id, document_id=doc.id, actor=actor, action="document_received",
                  to_state=DocState.POSTED.value, detail={"name": doc.name, "odoo_id": doc.odoo_id, "total": doc.amount_total})
     frm, to = transition(doc, DocState.QUEUED)
-    enqueue(session, doc.id, "outbound_submit", max_attempts=ctx.settings.retry_max_attempts)
+    enqueue(session, doc.id, "outbound_submit", max_attempts=ctx.settings.retry_max_attempts, broker=ctx.broker)
     audit.record(session, company_id=company.id, document_id=doc.id, actor="system", action="state_change", from_state=frm, to_state=to)
     from .odoo_client import RoutingOdooClient, SimulatedOdoo
 
@@ -239,7 +266,7 @@ def create_inbound(session: Session, ctx: Context, company: Company, payload: di
     session.flush()
     audit.record(session, company_id=company.id, document_id=doc.id, actor=actor, action="supplier_invoice_received",
                  to_state=DocState.RECEIVED.value, detail={"name": doc.name, "supplier": doc.partner_name})
-    enqueue(session, doc.id, "inbound_bill", max_attempts=ctx.settings.retry_max_attempts)
+    enqueue(session, doc.id, "inbound_bill", max_attempts=ctx.settings.retry_max_attempts, broker=ctx.broker)
     return doc
 
 
@@ -274,7 +301,7 @@ def selective_resend(session: Session, ctx: Context, doc: Document, actor: str, 
     doc.last_error = None
     doc.submission_uuid = None
     frm, to = transition(doc, DocState.QUEUED)
-    enqueue(session, doc.id, "outbound_submit", max_attempts=ctx.settings.retry_max_attempts)
+    enqueue(session, doc.id, "outbound_submit", max_attempts=ctx.settings.retry_max_attempts, broker=ctx.broker)
     audit.record(session, company_id=doc.company_id, document_id=doc.id, actor=actor, action="selective_resend",
                  from_state=frm, to_state=to, detail={"corrections": corrections})
     return doc

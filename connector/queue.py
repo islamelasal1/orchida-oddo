@@ -25,10 +25,15 @@ from .models import Job, utcnow
 log = logging.getLogger("orchida.queue")
 
 
-def enqueue(session: Session, document_id: str, kind: str, max_attempts: int = 5, run_at: datetime | None = None) -> Job:
+def enqueue(session: Session, document_id: str, kind: str, max_attempts: int = 5,
+            run_at: datetime | None = None, broker=None) -> Job:
     job = Job(document_id=document_id, kind=kind, max_attempts=max_attempts, run_at=run_at or utcnow())
     session.add(job)
     session.flush()
+    if broker is not None:
+        from .brokers import register_push
+
+        register_push(session, broker, job.id, job.run_at)
     return job
 
 
@@ -64,20 +69,22 @@ def recover_stale(session: Session) -> int:
 
 
 class WorkerPool:
-    def __init__(self, sessions: sessionmaker, handler, count: int = 2, poll_interval: float = 0.25, name: str = "worker"):
+    def __init__(self, sessions: sessionmaker, handler, count: int = 2, poll_interval: float = 0.25,
+                 name: str = "worker", broker=None):
         self.sessions = sessions
         self.handler = handler  # handler(session, job, worker_name) -> None (commits)
         self.count = count
         self.poll_interval = poll_interval
         self.name = name
+        from .brokers import DBBroker
+
+        self.broker = broker if broker is not None else DBBroker()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
 
     def start(self) -> None:
-        with self.sessions() as s:
-            recovered = recover_stale(s)
-            if recovered:
-                log.info("Recovered %s stale jobs", recovered)
+        self.broker.recover(self.sessions)
+        self.broker.start()
         for i in range(self.count):
             t = threading.Thread(target=self._run, args=(f"{self.name}-{i + 1}",), daemon=True, name=f"{self.name}-{i + 1}")
             t.start()
@@ -87,23 +94,35 @@ class WorkerPool:
         self._stop.set()
         for t in self._threads:
             t.join(timeout=timeout)
+        self.broker.stop()
+
+    def _finalize(self, job_id: int) -> None:
+        """Tell the broker the job's post-processing disposition."""
+        with self.sessions() as s:
+            j = s.get(Job, job_id)
+            state, run_at = (j.state, j.run_at) if j is not None else ("dead", None)
+        if state == "pending":
+            self.broker.schedule(job_id, run_at)
+        elif state in ("done", "dead"):
+            self.broker.ack(job_id)
 
     def _run(self, worker_name: str) -> None:
         while not self._stop.is_set():
             try:
                 with self.sessions() as session:
-                    job = claim_next(session, worker_name)
+                    job = self.broker.claim(session, worker_name)
                     if job is None:
                         self._stop.wait(self.poll_interval)
                         continue
+                    job_id = job.id
                     try:
                         self.handler(session, job, worker_name)
                         session.commit()
                     except Exception:  # noqa: BLE001 — safety net: never lose a job
                         session.rollback()
-                        log.exception("Worker %s crashed on job %s", worker_name, job.id)
+                        log.exception("Worker %s crashed on job %s", worker_name, job_id)
                         with self.sessions() as s2:
-                            j = s2.get(Job, job.id)
+                            j = s2.get(Job, job_id)
                             if j is not None and j.state == "running":
                                 j.attempts += 1
                                 j.last_error = "worker crash (see logs)"
@@ -113,6 +132,7 @@ class WorkerPool:
                                     j.state = "pending"
                                     j.run_at = utcnow()
                                 s2.commit()
+                    self._finalize(job_id)
             except Exception:  # noqa: BLE001
                 log.exception("Worker loop error")
                 time.sleep(self.poll_interval)

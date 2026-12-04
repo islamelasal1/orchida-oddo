@@ -28,6 +28,7 @@ lifecycle inside Odoo — for Egypt (ETA), UAE (FTA), KSA (ZATCA), Morocco (DGI)
 - سجل تدقيق شامل (كل تحديث ومَن قام به)، أرشفة قانونية مشفّرة موقّعة (ECDSA P-256).
 - عزل تام بين الشركات، صلاحيات RBAC، مفاتيح API مع تدوير، توقيع HMAC للـ Webhooks مع حماية من إعادة التشغيل.
 - OAuth2 (client credentials) + دعم mTLS في النقل الإنتاجي.
+- تحصين إنتاجي: وسيط Redis اختياري (`ORCHIDA_BROKER=redis`)، منع تكرار المستندات عند إعادة الترحيل (Idempotency)، تعديل الملفات الضريبية للعملاء وإعادة إرسال مرفوضاتهم بضغطة واحدة، تصدير الفاتورة PDF بعربية سليمة + QR، ومقاييس Prometheus على `/api/v1/metrics`.
 
 ## Quickstart (demo mode)
 
@@ -129,6 +130,16 @@ All six scheduled items from the spec are live in this release:
 
 Production notification delivery: set `ORCHIDA_SMTP_HOST/PORT/USER/PASSWORD/FROM` and
 `ORCHIDA_SMS_PROVIDER_URL/TOKEN`; without them, messages are logged to the outbox (demo).
+
+## Production hardening ✅
+
+| Feature | Where |
+|---|---|
+| **Redis message broker** | `ORCHIDA_BROKER=redis` + `ORCHIDA_REDIS_URL` — ready list, delayed retries (ZSET), in-flight recovery; DB stays the durable ledger (`connector/brokers.py`) |
+| **Idempotent posting hook** | Re-posting the same Odoo move returns `200 {duplicate:true}` — no duplicate records; a rejected/DLQ replay auto-resends the same document |
+| **Partner fix & resend** | Dashboard → Partner profiles: edit tax ID/type, then one click resends all that partner's DLQ documents (`PUT /partners/…`, `POST …/fix-resend`) |
+| **PDF invoice export** | Document drawer → Download PDF; `GET /api/v1/documents/{id}/pdf` — shaped Arabic, QR, signature block (fpdf2 + DejaVu) |
+| **Prometheus metrics** | `GET /api/v1/metrics` — document states, queue depth, DLQ size, unread alerts, uptime |
 
 ---
 © Orchida Soft — powered by Orchida Tax. Built from the official product specification.

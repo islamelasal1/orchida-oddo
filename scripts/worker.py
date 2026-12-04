@@ -40,7 +40,7 @@ def main() -> None:
     sessions = make_sessionmaker(engine)
     ctx = build_context(settings, sessions)
     pool = WorkerPool(sessions, handler=lambda s, j, w: process_job(s, j, w, ctx),
-                      count=settings.worker_count, poll_interval=settings.poll_interval, name="node")
+                      count=settings.worker_count, poll_interval=settings.poll_interval, name="node", broker=ctx.broker)
     pool.start()
     log.info("Worker node started: %s workers, db=%s", settings.worker_count, settings.database_url)
 

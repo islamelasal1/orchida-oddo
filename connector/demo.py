@@ -297,7 +297,8 @@ class Autopilot:
                     companies = session.scalars(select(Company).order_by(Company.id)).all()
                     if not companies:
                         continue
-                    company = random.choices(companies, weights=[5, 3, 2][: len(companies)])[0]
+                    weights = ([5, 3, 2] + [1] * len(companies))[: len(companies)]
+                    company = random.choices(companies, weights=weights)[0]
                     if random.random() < 0.12:
                         generate_inbound(self.ctx, company)
                     else:

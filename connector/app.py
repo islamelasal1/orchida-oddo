@@ -39,6 +39,9 @@ def build_context(settings: Settings, sessions) -> orchestrator.Context:
     else:
         ctx.orchida = HttpOrchidaClient(settings.orchida_base_url, settings.orchida_tls_cert or None, settings.orchida_tls_key or None)
     ctx.odoo = RoutingOdooClient(SimulatedOdoo(sessions), JsonRpcOdooClient(), demo=settings.demo_mode)
+    from .brokers import make_broker
+
+    ctx.broker = make_broker(settings)
     return ctx
 
 
@@ -62,7 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         pool = WorkerPool(sessions, handler=lambda s, j, w: orchestrator.process_job(s, j, w, ctx),
-                          count=settings.worker_count, poll_interval=settings.poll_interval)
+                          count=settings.worker_count, poll_interval=settings.poll_interval, broker=ctx.broker)
         pool.start()
         app.state.pool = pool
         app.state.autopilot_enabled = settings.autopilot and settings.demo_mode

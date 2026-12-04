@@ -45,10 +45,15 @@ actor, from/to states and details. Final states are immutable except the audited
   (`UPDATE … WHERE state='pending'`) makes it safe for many workers/processes; stale
   `running` jobs are recovered on startup. Zero external dependencies — ideal for dev,
   demo and single-node production.
-- Production scale-out: the `Job` contract is broker-agnostic. Point workers at
-  **Redis/RabbitMQ + Celery/RQ** by replacing `queue.enqueue/claim_next` with broker
-  publishes/consumes (optional extras `pip install .[redis]` / `.[rabbitmq]`). Workers are
-  stateless; add nodes horizontally for month-end batch pressure (roadmap item).
+- Production scale-out (**implemented**): set `ORCHIDA_BROKER=redis` +
+  `ORCHIDA_REDIS_URL` to switch the broker to **Redis** (`connector/brokers.py`).
+  Ready list + delayed ZSET (backoff) + processing list with `RPOPLPUSH` claiming,
+  a promoter thread moving due retries, ack on completion, and crash recovery
+  re-dispatching in-flight ids. The `jobs` table stays the durable source of truth —
+  Redis is the dispatch layer, so a Redis flush never loses work (recover re-syncs).
+  Enqueues are pushed **after commit** (SQLAlchemy `after_commit` hook) so workers
+  never see uncommitted documents. DB and Redis brokers implement the same protocol;
+  workers are stateless — add nodes horizontally for month-end batch pressure.
 - Retry policy: `delay = base·2^(attempt−1) + U(0, base/2)`, capped (default 300 s),
   max attempts default 5. Validation failures never retry (they would be rejected again);
   transport 5xx/timeouts do; 4xx is permanent.
@@ -82,10 +87,11 @@ Auth: `Authorization: Bearer <key>` or `X-API-Key`. Roles: `admin` > `accountant
 
 | Method & path | Role | Purpose |
 |---|---|---|
-| `POST /documents` | integration | Odoo posting hook → enqueue outbound invoice/credit note (202) |
+| `POST /documents` | integration | Odoo posting hook → enqueue outbound invoice/credit note (**202** new / **200** `{duplicate:true}` idempotent replay; a rejected replay auto-resends the same record) |
 | `GET /documents` | viewer | List/filter (`company_id,state,direction,q,limit,offset`) |
 | `GET /documents/{id}` | viewer | Detail + timeline + archive metadata + decrypted payload |
 | `POST /documents/{id}/resend` | accountant | Selective resend with optional `corrections` |
+| `GET /documents/{id}/pdf` | viewer | Printable tax-invoice PDF (shaped Arabic, QR, signature block) |
 | `GET /dead-letter` | viewer | DLQ with exact rejection reasons |
 | `GET /archives/{id}` | accountant | Decrypted envelope + live signature verification |
 | `POST /webhooks/orchida` | public+HMAC | Status / supplier invoice / alert ingestion |
@@ -94,6 +100,8 @@ Auth: `Authorization: Bearer <key>` or `X-API-Key`. Roles: `admin` > `accountant
 | `GET/POST /companies`, `POST /companies/{id}/rotate-key` | admin | Provisioning & key rotation |
 | `GET/PUT /mappings/{company_id}` | viewer/accountant | UoM/tax/payment mapping tables |
 | `GET /partners/{company_id}` | viewer | Partner tax profiles & issues |
+| `PUT /partners/{company_id}/{partner_id}` | accountant | Customize tax profile (name, tax_id, buyer_type, address…) |
+| `POST /partners/{company_id}/{partner_id}/fix-resend` | accountant | Fix partner + selectively resend all their DLQ docs (no duplicates) |
 | `GET /adapters` | viewer | Registered authority adapters |
 | `GET /odoo/moves` | viewer | Simulated Odoo mirror (demo) |
 | `POST /demo/generate`, `/demo/inbound`, `/demo/batch`, `/demo/autopilot` | admin | Demo traffic controls |
@@ -105,6 +113,7 @@ Auth: `Authorization: Bearer <key>` or `X-API-Key`. Roles: `admin` > `accountant
 | `PUT /companies/{id}` | admin | Alert recipients & notification channels |
 | `GET /notifications`, `POST /notifications/{id}/read`, `POST /notifications/read-all` | viewer | In-app notification center |
 | `GET /outbox` | admin | Email/SMS delivery log |
+| `GET /metrics` | public | Prometheus text exposition (docs by state, queue depth, DLQ, unread notifications, failed outbox, uptime) |
 
 `corrections` for resend: `{"partner_vat": "…", "payment_method": "credit",
 "lines": [{"index":0, "uom":"Units", "tax":"standard_vat"}]}` — totals are recomputed
@@ -154,6 +163,9 @@ install "Orchida Odoo Connector — e-Invoicing"). Configure per company under
 | `ORCHIDA_ADMIN_TOKEN` | `orchida-admin-demo` | Dashboard admin key — change in production |
 | `ORCHIDA_FERNET_KEY` | auto-generated in data dir | At-rest encryption key |
 | `ORCHIDA_WORKERS` | `2` | Background worker threads |
+| `ORCHIDA_BROKER` | `db` | Message broker: `db` (zero-dependency) or `redis` |
+| `ORCHIDA_REDIS_URL` | `redis://localhost:6379/0` | Redis broker URL (when `ORCHIDA_BROKER=redis`) |
+| `ORCHIDA_PDF_FONT_DIR` | `/usr/share/fonts/truetype/dejavu` | TTF dir with DejaVuSans(.Bold) for Arabic PDF export |
 | `ORCHIDA_RETRY_BASE` / `ORCHIDA_RETRY_MAX` | `2` / `5` | Backoff base seconds / max attempts |
 | `ORCHIDA_AUTOPILOT` / `ORCHIDA_AUTOPILOT_INTERVAL` | `1` / `7` | Demo traffic generator |
 | `ORCHIDA_SIM_INLINE` | `0` | Deterministic inline callbacks (tests) |
@@ -199,3 +211,25 @@ the payload's `simulate` field: `ok`, `rejected` (authority error ETA-BR-0142), 
 `account.move` rows (posted invoices + created draft bills) so the dashboard's Odoo view
 shows exactly what users would see inside Odoo. Both are replaced by real clients when
 `ORCHIDA_DEMO=0` (and per-company `odoo_url` for JSON-RPC).
+
+## 11. Production hardening (implemented)
+
+- **Idempotent Odoo posting hook.** `POST /documents` dedups on `(company, odoo_id,
+  move_type)`: a replay returns **200 `{duplicate:true, document_id, state}`** instead of
+  creating a second record (new posts get 202). Replaying a move whose document sits in
+  rejected/DLQ automatically performs a selective resend of that same record; other
+  replays are no-ops with a `duplicate_ignored` audit entry. Network retries from the
+  Odoo addon therefore never double-submit.
+- **Partner fix-and-resend (spec figure 3).** Partner tax profiles are editable
+  (`PUT /partners/{cid}/{pid}`); `POST …/fix-resend` resends every DLQ document of that
+  partner with the corrected VAT — one click from the dashboard's Partner profiles view.
+- **Printable PDF (spec format list XML·JSON·UBL·PDF).** `GET /documents/{id}/pdf`
+  renders a one-page tax invoice via fpdf2 + DejaVu with proper Arabic shaping
+  (arabic-reshaper + python-bidi), line/tax tables, totals, submission QR and the
+  archive signature block. Font dir configurable via `ORCHIDA_PDF_FONT_DIR`.
+- **Prometheus metrics.** `GET /metrics` (unauthenticated, text exposition):
+  `orchida_documents_total{state=…}`, `orchida_queue_depth`, `orchida_dlq_total`,
+  `orchida_notifications_unread`, `orchida_outbox_failed`, `orchida_uptime_seconds`.
+- **Redis broker.** See §3 — `ORCHIDA_BROKER=redis`. The DB queue remains the durable
+  ledger; Redis provides fast dispatch, delayed retries and in-flight recovery across
+  worker nodes. Tested with fakeredis; point `ORCHIDA_REDIS_URL` at real Redis/Valkey.

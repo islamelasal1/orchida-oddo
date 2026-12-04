@@ -12,7 +12,7 @@ def test_batch_lifecycle_and_completion_notification(env, company):
         invoice_payload(odoo_id=303, name="B/003", simulate="rejected"),
     ]
     invalid = invoice_payload(odoo_id=304, name="B/004")
-    invalid["partner"]["vat"] = ""
+    invalid["partner"] = {**invalid["partner"], "odoo_id": 999, "vat": ""}  # unknown partner, no profile VAT to backfill
     payloads.append(invalid)
     with env.sessions() as s:
         c = s.get(Company, company["id"])
