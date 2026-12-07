@@ -70,7 +70,9 @@ def test_wrong_currency(env, company):
 def test_b2c_threshold_override(env, company):
     canon = canonical(env, company["id"])
     canon["partner"] = {"name": "مستهلك", "vat": "", "type": "person", "country": "EG"}
-    # total = 1800 + 1000 = 2800 net -> above default 500 threshold
+    # Below the Egypt e-invoice threshold.
+    assert "buyer_tax_id_missing" not in [i.code for i in validate(env, company["id"], canon)]
+    canon["amount_total"] = 25000
     assert "buyer_tax_id_missing" in [i.code for i in validate(env, company["id"], canon)]
     with env.sessions() as s:
         c = s.get(Company, company["id"])

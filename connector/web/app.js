@@ -9,9 +9,9 @@ const I18N = {
     nav_mappings: 'محرك التعيين', nav_companies: 'الشركات والاتصالات', nav_odoo: 'واجهة Odoo', nav_audit: 'سجل التدقيق', nav_roadmap: 'خارطة الطريق', nav_settings: 'الإعدادات',
     settings_hint: 'الدولة الافتراضية التي يفتح عليها البرنامج، وكتالوج الأعمال المصرية',
     default_country: 'الدولة الافتراضية', default_country_help: 'يفتح البرنامج كله على هذه الدولة عند البدء. مصر هي الافتراضي؛ غيّرها هنا لبلد آخر.',
-    country_saved: 'تم حفظ الدولة الافتراضية', eg_business: 'الأعمال المصرية المدعومة', eg_business_help: 'كل أنواع الأنشطة (أكواد ISIC لهيئة الضرائب) وملفات الأعمال الجاهزة',
+    country_saved: 'تم حفظ الدولة الافتراضية', eg_business: 'الأعمال المصرية المدعومة', eg_business_help: 'نماذج أنشطة وملفات أعمال؛ يمكن إدخال كود نشاط آخر معتمد من الهيئة',
     eg_profiles: 'ملفات أنواع الأعمال', eg_activities: 'أكواد النشاط (ISIC)', sector: 'القطاع', activity: 'النشاط',
-    wiz_business: 'نوع العمل (مصر)', wiz_business_help: 'يحدد كود النشاط والنظام الضريبي المناسب تلقائياً', wiz_activity: 'كود النشاط (ISIC)', choose: 'اختر…',
+    wiz_business: 'نوع العمل (مصر)', wiz_business_help: 'يقترح كود النشاط؛ راجع الضرائب مع مختص', wiz_activity: 'كود النشاط (ISIC)', wiz_activity_custom: 'كود نشاط آخر معتمد من الهيئة (اختياري، له الأولوية)', choose: 'اختر…',
     all_companies: 'كل الشركات', today: 'مستندات اليوم', acceptance: 'نسبة القبول', processing: 'قيد المعالجة', dlq: 'مرفوضة / محتجزة',
     queue_depth: 'عمق الطابور', avg_latency: 'متوسط زمن الاعتماد', seconds: 'ثانية', pipeline: 'مسار المستند الحي',
     pipeline_hint: 'من الترحيل في Odoo حتى الحالة النهائية', live_feed: 'الأحداث اللحظية', demo_title: 'أدوات المحاكاة',
@@ -97,9 +97,9 @@ const I18N = {
     nav_mappings: 'Mapping engine', nav_companies: 'Companies & connections', nav_odoo: 'Odoo mirror', nav_audit: 'Audit trail', nav_roadmap: 'Roadmap', nav_settings: 'Settings',
     settings_hint: 'The default country the program opens on, and the Egypt business catalog',
     default_country: 'Default country', default_country_help: 'The whole program opens on this country at startup. Egypt is the default; switch to another country here.',
-    country_saved: 'Default country saved', eg_business: 'Supported Egyptian businesses', eg_business_help: 'All activity types (ETA ISIC codes) and ready-made business profiles',
+    country_saved: 'Default country saved', eg_business: 'Supported Egyptian businesses', eg_business_help: 'Sample activities and profiles; another ETA-approved activity code may be entered',
     eg_profiles: 'Business profiles', eg_activities: 'Activity codes (ISIC)', sector: 'Sector', activity: 'Activity',
-    wiz_business: 'Business type (Egypt)', wiz_business_help: 'Auto-selects the activity code and the right tax regime', wiz_activity: 'Activity code (ISIC)', choose: 'Choose…',
+    wiz_business: 'Business type (Egypt)', wiz_business_help: 'Suggests an activity code; review taxes with an expert', wiz_activity: 'Activity code (ISIC)', wiz_activity_custom: 'Other ETA-approved activity code (optional, takes precedence)', choose: 'Choose…',
     all_companies: 'All companies', today: 'Documents today', acceptance: 'Acceptance rate', processing: 'In processing', dlq: 'Rejected / held',
     queue_depth: 'Queue depth', avg_latency: 'Avg approval time', seconds: 'sec', pipeline: 'Live document pipeline',
     pipeline_hint: 'From Odoo posting to final authority status', live_feed: 'Live events', demo_title: 'Simulation tools',
@@ -816,7 +816,8 @@ function renderWizard() {
       <select id="wiz-activity" onchange="S.wizard.activity=this.value" dir="ltr">
         <option value="">${t('choose')}</option>
         ${S.egBusiness.activities.map((a) => `<option value="${a.code}" ${(w.activity || '') === a.code ? 'selected' : ''}>${esc(a.code)} — ${esc(LANG === 'ar' ? a.ar : a.en)}</option>`).join('')}
-      </select>` : ''}
+      </select>
+      <label>${t('wiz_activity_custom')}</label><input id="wiz-activity-custom" dir="ltr" placeholder="0112" maxlength="20">` : ''}
       <label>${t('wiz_email')}</label><input id="wiz-email" type="email" placeholder="finance@company.com" dir="ltr">
       <label>${t('wiz_phone')}</label><input id="wiz-phone" placeholder="+20…" dir="ltr">
       <div class="small muted" style="margin:10px 0 4px;font-weight:700">${t('wiz_address')}</div>
@@ -855,7 +856,7 @@ async function wizardCreate() {
     name: $('#wiz-name').value.trim(),
     tax_registration_number: $('#wiz-tin').value.trim(),
     business_profile: S.wizard.country === 'EG' ? (S.wizard.business || undefined) : undefined,
-    activity_code: S.wizard.country === 'EG' ? (S.wizard.activity || undefined) : undefined,
+    activity_code: S.wizard.country === 'EG' ? (($('#wiz-activity-custom')?.value.trim()) || S.wizard.activity || undefined) : undefined,
     alert_email: $('#wiz-email').value.trim(),
     alert_phone: $('#wiz-phone').value.trim(),
     street: $('#wiz-street').value.trim(),
@@ -914,7 +915,7 @@ async function renderValidationTab(v) {
     ${['uom', 'tax', 'payment', 'validation'].map((k) => `<button class="tab ${S.mapTab === k ? 'active' : ''}" onclick="S.mapTab='${k}';render()">${t('tab_' + k)}</button>`).join('')}
   </div>
   <div class="param-grid">
-    <div><label>${t('param_threshold')}</label><input type="number" id="v-threshold" value="${ov.buyer_tax_threshold ?? 500}"></div>
+    <div><label>${t('param_threshold')}</label><input type="number" id="v-threshold" value="${ov.buyer_tax_threshold ?? (S.companies.find(c => c.id === S.mapCompany)?.country_code === 'EG' ? 25000 : 500)}"></div>
     <div><label>${t('param_tolerance')}</label><input type="number" step="0.01" id="v-tolerance" value="${ov.totals_tolerance ?? 0.05}"></div>
     <div><label>${t('param_future_days')}</label><input type="number" id="v-future" value="${ov.max_future_days ?? 1}"></div>
   </div>

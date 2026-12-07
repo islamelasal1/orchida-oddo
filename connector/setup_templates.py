@@ -17,9 +17,9 @@ TEMPLATES: dict[str, dict] = {
         "tin_pattern": TAX_ID_PATTERNS["EG"], "tin_example": "300125478912",
         "tin_help_ar": "الرقم الضريبي المصري: 9 إلى 15 رقماً",
         "tin_help_en": "Egyptian TIN: 9–15 digits",
-        "validation_overrides": {"buyer_tax_threshold": 500.0, "require_buyer_tax_for_business": True},
-        "notes_ar": "فاتورة إلكترونية JSON بمخطط ETA، أكواد أصناف EGS/GS1، حد 500 جنيه لهوية المشتري للأفراد.",
-        "notes_en": "ETA JSON e-invoice, EGS/GS1 item codes, EGP 500 buyer-ID threshold for individuals.",
+        "validation_overrides": {"buyer_tax_threshold": 25000.0, "require_buyer_tax_for_business": True},
+        "notes_ar": "فاتورة إلكترونية JSON بمخطط ETA، أكواد أصناف EGS/GS1، حد 25,000 جنيه لهوية المشتري للأفراد.",
+        "notes_en": "ETA JSON e-invoice, EGS/GS1 item codes, EGP 25,000 buyer-ID threshold for individuals.",
     },
     "AE": {
         "country": "AE", "country_ar": "الإمارات", "country_en": "United Arab Emirates", "flag": "🇦🇪",

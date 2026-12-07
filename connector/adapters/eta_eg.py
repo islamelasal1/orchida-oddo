@@ -142,6 +142,6 @@ register(
         format="json",
         currency="EGP",
         transform=transform,
-        extra_rules=["buyer_tax_threshold_500", "egs_gs1_item_codes"],
+        extra_rules=["buyer_tax_threshold_25000", "egs_gs1_item_codes"],
     )
 )

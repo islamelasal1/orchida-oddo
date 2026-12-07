@@ -6,6 +6,8 @@ structure. All tables are per-company and editable at runtime (dashboard/API).
 """
 from __future__ import annotations
 
+import math
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -182,9 +184,13 @@ def line_rate(country: str, line: dict) -> float:
     override = line.get("tax_rate")
     if override is not None:
         try:
-            return float(override)
+            rate = float(override)
+            if math.isfinite(rate) and 0 <= rate <= 999:
+                return rate
         except (TypeError, ValueError):
             pass
+    # Normalization must remain finite even for malformed input; validation
+    # rejects invalid overrides before any envelope is sent.
     return tax_rate(country, line.get("tax", "standard_vat"))
 
 
@@ -204,14 +210,17 @@ EG_TAX_SUBTYPE: dict[str, str] = {
     "withholding": "W004",
     "stamp_percentage": "ST01",
     "stamp_fixed": "ST02",
+    "entertainment": "Ent01",
+    "resource_fee": "RD01",
+    "service_charge": "SC01",
+    "municipality_fee": "Mn01",
 }
 
 
 def tax_subtype(country: str, tax_key: str) -> str:
     """Authority subType for a semantic tax key (Egypt only for now).
 
-    Returns "" for tax types that have no defined subtypes (ETA: subtype must
-    not be supplied for those, e.g. T7 entertainment / T9 service charge).
+    Returns "" for tax keys without a defined subtype.
     """
     if country == "EG":
         return EG_TAX_SUBTYPE.get(tax_key, "")

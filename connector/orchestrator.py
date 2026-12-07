@@ -62,6 +62,7 @@ def normalize(company: Company, payload: dict) -> tuple[dict, dict]:
                 "discount_pct": float(l.get("discount_pct", 0)),
                 "tax": l.get("tax", "standard_vat"),
                 "tax_rate": l.get("tax_rate"),
+                "unsupported_odoo_tax": l.get("unsupported_odoo_tax", False),
             }
         )
     # Document-level fees/charges (spec figure 1: الخصومات، الرسوم، طريقة الدفع).

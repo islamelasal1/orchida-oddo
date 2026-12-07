@@ -64,6 +64,10 @@ class AccountMove(models.Model):
                 "unit_price": line.price_unit,
                 "discount_pct": line.discount,
                 "tax": "standard_vat" if tax and tax.amount > 0 else "zero",
+                # Never silently flatten multiple, fixed, grouped or withholding taxes.
+                "unsupported_odoo_tax": len(line.tax_ids) > 1 or bool(
+                    tax and (tax.amount_type != "percent" or tax.amount < 0)
+                ),
             })
         return {
             "odoo_id": self.id,

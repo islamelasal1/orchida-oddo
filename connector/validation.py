@@ -9,6 +9,7 @@ repeated rejections. Combines:
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -122,13 +123,18 @@ RULE_CATALOG = [
      "en": "Invoice issued within 15 days of supply", "disableable": True},
     {"code": "eg_fx_rate", "ar": "سعر صرف الجنيه مطلوب للعملة الأجنبية",
      "en": "EGP exchange rate required for foreign currency", "disableable": True},
+    {"code": "unsupported_tax_calculation", "ar": "حساب الضرائب المتعددة أو الثابتة أو الخصم غير مدعوم",
+     "en": "Multiple, fixed or withholding tax calculation is not supported", "disableable": False},
+    {"code": "invalid_tax_rate", "ar": "نسبة الضريبة غير صالحة", "en": "Invalid tax rate", "disableable": False},
+    {"code": "tax_rate_required", "ar": "نسبة الضريبة أو الرسم مطلوبة للبند", "en": "Explicit line tax rate required", "disableable": False},
 ]
 
 
 def _defaults(company, doc_type: str = "invoice") -> dict:
     base = {
         "require_buyer_tax_for_business": True,
-        "buyer_tax_threshold": 500.0,  # B2C transactions above this need a buyer ID
+        # Current e-invoice threshold; e-receipts use a separate system.
+        "buyer_tax_threshold": 25000.0 if company.country_code == "EG" else 500.0,
         "totals_tolerance": 0.05,
         "max_future_days": 1,
         "seller_tax_pattern": TAX_ID_PATTERNS.get(company.country_code, r"^.{5,20}$"),
@@ -174,19 +180,24 @@ def validate_invoice(session: Session, company, canonical: dict) -> list[Issue]:
         buyer_type == "person" and total >= cfg["buyer_tax_threshold"]
     )
     if needs_vat and not vat:
-        issues.append(
-            Issue("buyer_tax_id_missing", "partner.vat",
-                  "الرقم الضريبي للمشتري مطلوب لهذا المستند ولم يتم تسجيله في ملف العميل",
-                  "Buyer tax ID is required for this document but missing on the partner profile")
-        )
+        if company.country_code == "EG" and buyer_type == "person":
+            message_ar = "الرقم القومي للمشتري مطلوب لهذا المستند ولم يتم تسجيله في ملف العميل"
+            message_en = "Buyer national ID is required for this document but missing on the partner profile"
+        else:
+            message_ar = "الرقم الضريبي للمشتري مطلوب لهذا المستند ولم يتم تسجيله في ملف العميل"
+            message_en = "Buyer tax ID is required for this document but missing on the partner profile"
+        issues.append(Issue("buyer_tax_id_missing", "partner.vat", message_ar, message_en))
     elif vat and buyer_type != "foreign":
-        pattern = TAX_ID_PATTERNS.get(partner.get("country", company.country_code), r"^.{5,20}$")
-        if not re.match(pattern, vat):
-            issues.append(
-                Issue("buyer_tax_id_format", "partner.vat",
-                      "الرقم الضريبي للمشتري غير مطابق للصيغة المعتمدة",
-                      "Buyer tax ID does not match the expected format")
-            )
+        if company.country_code == "EG" and buyer_type == "person":
+            pattern = r"[0-9]{14}"
+            message_ar = "الرقم القومي للمشتري المصري يجب أن يتكون من 14 رقماً"
+            message_en = "Egyptian individual buyer national ID must contain 14 digits"
+        else:
+            pattern = TAX_ID_PATTERNS.get(partner.get("country", company.country_code), r"^.{5,20}$")
+            message_ar = "الرقم الضريبي للمشتري غير مطابق للصيغة المعتمدة"
+            message_en = "Buyer tax ID does not match the expected format"
+        if not re.fullmatch(pattern, vat):
+            issues.append(Issue("buyer_tax_id_format", "partner.vat", message_ar, message_en))
 
     # 4) Code mappings ------------------------------------------------------
     if mapping.resolve(session, company.id, "payment", canonical["payment_method"]) is None:
@@ -196,6 +207,33 @@ def validate_invoice(session: Session, company, canonical: dict) -> list[Issue]:
                   f"Payment method '{canonical['payment_method']}' is not mapped to an approved code")
         )
     for i, line in enumerate(canonical["lines"]):
+        # The present canonical model has one percentage tax per line.  Fixed
+        # amounts, withholding and multiple/grouped Odoo taxes cannot be
+        # represented correctly, even when a mapping row exists.
+        tax_target = mapping.resolve(session, company.id, "tax", line["tax"])
+        rate = line.get("tax_rate")
+        if rate is not None:
+            try:
+                rate_value = float(rate)
+                valid_rate = not isinstance(rate, bool) and math.isfinite(rate_value) and 0 <= rate_value <= 999
+            except (TypeError, ValueError):
+                valid_rate = False
+            if not valid_rate:
+                issues.append(Issue("invalid_tax_rate", f"lines[{i}].tax_rate",
+                                    "نسبة الضريبة يجب أن تكون رقماً بين 0 و999",
+                                    "Tax rate must be a finite number between 0 and 999"))
+        elif company.country_code == "EG" and tax_target in {"T2", "T7", "T8", "T9", "T10"}:
+            issues.append(Issue("tax_rate_required", f"lines[{i}].tax_rate",
+                                "حدد نسبة الضريبة أو الرسم لهذا البند صراحةً",
+                                "An explicit tax rate is required for this line"))
+        if line.get("unsupported_odoo_tax") or (
+            company.country_code == "EG" and tax_target in {"T3", "T4", "T6", "T14"}
+        ):
+            issues.append(Issue(
+                "unsupported_tax_calculation", f"lines[{i}].tax",
+                "لا يدعم الموصل حالياً حساب الضرائب المتعددة أو الثابتة أو الخصم لهذا البند؛ لم يُرسل المستند",
+                "Multiple, fixed or withholding taxes on this line are not yet supported; document not submitted",
+            ))
         if mapping.resolve(session, company.id, "uom", line["uom"]) is None:
             issues.append(
                 Issue("uom_unmapped", f"lines[{i}].uom",
@@ -278,5 +316,7 @@ def validate_invoice(session: Session, company, canonical: dict) -> list[Issue]:
                   "سعر صرف الجنيه المصري مطلوب للفاتورة بالعملة الأجنبية",
                   "EGP exchange rate is required for foreign-currency invoices")
         )
-    # Flexible rules: company-disabled rules are skipped (schema/bad_date are structural)
-    return [i for i in issues if i.code not in disabled]
+    # Only explicitly disableable catalog rules can be bypassed. Safety and
+    # structural rules cannot be switched off through crafted API overrides.
+    disableable = {rule["code"] for rule in RULE_CATALOG if rule["disableable"]}
+    return [i for i in issues if i.code not in disabled or i.code not in disableable]

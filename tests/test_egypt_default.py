@@ -2,8 +2,8 @@
 
 Egypt is the default country the whole program opens on; switching country is a
 Settings option. Any Egyptian business can onboard via the ISIC activity catalog
-and business profiles, with the full ETA tax regime (14% / 5% production /
-schedule / WHT / stamp / sector levies) and per-line rate overrides.
+and business profiles, with a partial ETA tax mapping and per-line percentage
+rate overrides. See docs/EGYPT_LIMITATIONS.md for unsupported cases.
 """
 import json
 
@@ -86,11 +86,10 @@ def test_eg_reduced_5_envelope(env, company):
 
 
 def test_eg_sector_levies_available():
-    for key, code in (("entertainment", "T7"), ("service_charge", "T9"),
-                      ("municipality_fee", "T10"), ("resource_fee", "T8")):
+    for key, code, subtype in (("entertainment", "T7", "Ent01"), ("service_charge", "T9", "SC01"),
+                      ("municipality_fee", "T10", "Mn01"), ("resource_fee", "T8", "RD01")):
         assert mapping.TAX_CODES["EG"][key][0] == code
-        # These have no ETA subtypes → empty (must not be supplied).
-        assert mapping.tax_subtype("EG", key) == ""
+        assert mapping.tax_subtype("EG", key) == subtype
 
 
 def test_eg_per_line_rate_override_schedule_tax(env, company):
@@ -103,13 +102,13 @@ def test_eg_per_line_rate_override_schedule_tax(env, company):
 
 
 def test_eg_per_line_rate_override_service_charge(env, company):
-    # Service charge (T9) at 12%, no subtype emitted.
+    # Service charge (T9) at 12%, percentage subtype SC01.
     doc = json.loads(_envelope(env, company["id"], lines=[
         {"name": "خدمة فندقية", "uom": "Units", "quantity": 1, "unit_price": 1000.0,
          "discount_pct": 0, "tax": "service_charge", "tax_rate": 12}]))
     ti = doc["invoiceLines"][0]["taxableItems"][0]
     assert ti["taxType"] == "T9" and ti["rate"] == 12 and ti["amount"] == 120.0
-    assert "subType" not in ti  # T9 has no subtype
+    assert ti["subType"] == "SC01"
 
 
 def test_line_rate_helper():
@@ -237,3 +236,15 @@ def test_setup_company_unknown_profile_rejected(client):
         "country": "EG", "code": "WIZ-BAD", "name": "خطأ",
         "tax_registration_number": "300125478912", "business_profile": "nonexistent"})
     assert r.status_code == 422
+
+
+def test_setup_company_accepts_activity_outside_curated_catalog(client):
+    # ETA's catalog includes 0112 (rice cultivation), absent from our sample.
+    assert egypt.activity("0112") is None
+    r = client.post("/api/v1/setup/company", headers=ADMIN, json={
+        "country": "EG", "code": "WIZ-RICE", "name": "Rice",
+        "tax_registration_number": "300125478912", "business_profile": "agriculture",
+        "activity_code": "0112"})
+    assert r.status_code == 201 and r.json()["activity_code"] == "0112"
+    config = client.get(f"/api/v1/companies/{r.json()['id']}/validation", headers=ADMIN).json()
+    assert config["overrides"]["buyer_tax_threshold"] == 25000.0

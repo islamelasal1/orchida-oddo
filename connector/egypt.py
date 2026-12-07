@@ -1,10 +1,11 @@
 """Egypt business support — activity codes (ISIC4) + business profiles.
 
-Egypt is the connector's default country. This module lets ANY Egyptian
-business onboard with the correct ETA taxpayerActivityCode (ISIC Rev.4) and a
-business profile that pre-selects the right tax regime and validation defaults.
+Egypt is the connector's default country. This module supplies a curated sample of ETA activity codes and business profiles.
+Users must check the registered activity and tax treatment; profiles suggest
+tax categories but do not configure taxes. See docs/EGYPT_LIMITATIONS.md.
 
-Tax regimes covered (verified against ETA SDK + VAT Law 67/2016 as amended by
+Tax mapping examples (not all supported by the calculator; see limitations),
+based on ETA SDK + VAT Law 67/2016 as amended by
 Law 157/2025 and Law 149/2026):
   * standard_vat   T1/V009  14%   general goods & services
   * reduced_5      T1/V010   5%   machinery/equipment/medical devices for production
@@ -168,64 +169,64 @@ EG_SECTORS: dict[str, dict] = {
 # threshold (EGP) — configurable per company.
 EG_BUSINESS_PROFILES: list[dict] = [
     {"key": "wholesale", "ar": "تجارة الجملة", "en": "Wholesale trade", "activity_code": "4690",
-     "taxes": ["standard_vat", "zero", "exempt", "table_percentage"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "zero", "exempt", "table_percentage"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "ضريبة قيمة مضافة 14%، والتصدير بنسبة صفرية (V001).", "notes_en": "14% VAT; exports zero-rated (V001)."},
     {"key": "retail", "ar": "تجارة التجزئة", "en": "Retail trade", "activity_code": "4711",
-     "taxes": ["standard_vat", "exempt", "table_percentage"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "exempt", "table_percentage"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "بيع للأفراد؛ هوية المشتري مطلوبة فوق الحد المحدد.", "notes_en": "B2C sales; buyer ID required above the threshold."},
     {"key": "manufacturing", "ar": "التصنيع والصناعة", "en": "Manufacturing", "activity_code": "1079",
-     "taxes": ["standard_vat", "reduced_5", "table_percentage", "zero"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "reduced_5", "table_percentage", "zero"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "14% عام؛ 5% للآلات والمعدات المستخدمة في الإنتاج (V010).", "notes_en": "14% general; 5% on production machinery/equipment (V010)."},
     {"key": "food_beverage", "ar": "أغذية ومشروبات", "en": "Food & beverages", "activity_code": "1071",
-     "taxes": ["standard_vat", "exempt", "table_percentage"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "exempt", "table_percentage"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "بعض السلع معفاة؛ سلع الجدول تحمل ضريبة جدول إضافية.", "notes_en": "Some items exempt; schedule goods carry additional schedule tax."},
     {"key": "restaurant", "ar": "مطاعم وكافيهات", "en": "Restaurants & cafés", "activity_code": "5610",
-     "taxes": ["standard_vat", "service_charge"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "service_charge"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "14% قيمة مضافة؛ رسم خدمة يُحدد نسبته لكل بند.", "notes_en": "14% VAT; service charge rate set per line."},
     {"key": "hotel_tourism", "ar": "فنادق وسياحة", "en": "Hotels & tourism", "activity_code": "5510",
-     "taxes": ["standard_vat", "service_charge", "municipality_fee"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "service_charge", "municipality_fee"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "14% قيمة مضافة؛ رسوم خدمة ومحليات تُحدد لكل بند.", "notes_en": "14% VAT; service & municipality fees set per line."},
     {"key": "contracting", "ar": "مقاولات وتشييد", "en": "Contracting & construction", "activity_code": "4100",
-     "taxes": ["standard_vat", "withholding"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "withholding"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "14% قيمة مضافة منذ 18 يوليو 2025 (قانون 157/2025)؛ خصم تحت حساب الضريبة.", "notes_en": "14% VAT since 18 Jul 2025 (Law 157/2025); WHT applies."},
     {"key": "transport", "ar": "نقل ولوجستيات", "en": "Transport & logistics", "activity_code": "4923",
-     "taxes": ["standard_vat", "zero"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "zero"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "14% للنقل المحلي؛ النقل الدولي بنسبة صفرية.", "notes_en": "14% domestic; international transport zero-rated."},
     {"key": "healthcare", "ar": "رعاية صحية", "en": "Healthcare", "activity_code": "8610",
-     "taxes": ["exempt", "reduced_5", "standard_vat"], "buyer_tax_threshold": 500.0,
+     "taxes": ["exempt", "reduced_5", "standard_vat"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "الخدمات الطبية معفاة (V003)؛ الأجهزة الطبية للإنتاج 5% (V010).", "notes_en": "Medical services exempt (V003); production medical devices 5% (V010)."},
     {"key": "education", "ar": "تعليم وتدريب", "en": "Education & training", "activity_code": "8530",
-     "taxes": ["exempt", "standard_vat"], "buyer_tax_threshold": 500.0,
+     "taxes": ["exempt", "standard_vat"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "الخدمات التعليمية معفاة (V003).", "notes_en": "Educational services exempt (V003)."},
     {"key": "it_software", "ar": "برمجيات وتقنية معلومات", "en": "IT & software", "activity_code": "6201",
-     "taxes": ["standard_vat", "zero"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "zero"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "14% محليًا؛ تصدير الخدمات بنسبة صفرية (V001).", "notes_en": "14% local; exported services zero-rated (V001)."},
     {"key": "professional", "ar": "خدمات مهنية واستشارية", "en": "Professional & consulting", "activity_code": "6920",
-     "taxes": ["standard_vat", "withholding"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "withholding"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "14% قيمة مضافة؛ أتعاب مهنية تخضع للخصم (W010).", "notes_en": "14% VAT; professional fees subject to WHT (W010)."},
     {"key": "export", "ar": "تصدير", "en": "Export", "activity_code": "4690",
-     "taxes": ["zero"], "buyer_tax_threshold": 500.0,
+     "taxes": ["zero"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "الصادرات بنسبة صفرية (T1/V001).", "notes_en": "Exports zero-rated (T1/V001)."},
     {"key": "free_zone", "ar": "مناطق حرة", "en": "Free zone", "activity_code": "4690",
-     "taxes": ["free_zone", "zero"], "buyer_tax_threshold": 500.0,
+     "taxes": ["free_zone", "zero"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "توريدات المناطق الحرة (T1/V002).", "notes_en": "Free-zone supplies (T1/V002)."},
     {"key": "agriculture", "ar": "زراعة واستزراع", "en": "Agriculture & farming", "activity_code": "0111",
-     "taxes": ["exempt", "non_taxable", "standard_vat"], "buyer_tax_threshold": 500.0,
+     "taxes": ["exempt", "non_taxable", "standard_vat"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "بعض المنتجات الزراعية معفاة أو غير خاضعة.", "notes_en": "Some agricultural products exempt or out of scope."},
     {"key": "real_estate", "ar": "عقارات", "en": "Real estate", "activity_code": "6810",
-     "taxes": ["standard_vat", "exempt"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "exempt"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "14% على التأجير التجاري؛ بعض المعاملات معفاة.", "notes_en": "14% on commercial leasing; some transactions exempt."},
     {"key": "finance", "ar": "خدمات مالية وتأمين", "en": "Finance & insurance", "activity_code": "6419",
-     "taxes": ["exempt", "standard_vat"], "buyer_tax_threshold": 500.0,
+     "taxes": ["exempt", "standard_vat"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "معظم الخدمات المالية والتأمين معفاة (V003).", "notes_en": "Most financial & insurance services exempt (V003)."},
     {"key": "entertainment", "ar": "ترفيه وملاهي", "en": "Entertainment & recreation", "activity_code": "9329",
-     "taxes": ["entertainment", "standard_vat"], "buyer_tax_threshold": 500.0,
+     "taxes": ["entertainment", "standard_vat"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "ضريبة ملاهي (T7) تُحدد نسبتها لكل بند.", "notes_en": "Entertainment tax (T7) rate set per line."},
     {"key": "telecom", "ar": "اتصالات", "en": "Telecommunications", "activity_code": "6110",
-     "taxes": ["standard_vat", "table_percentage"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "table_percentage"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "14% قيمة مضافة؛ بعض الخدمات تحمل ضريبة جدول.", "notes_en": "14% VAT; some services carry schedule tax."},
     {"key": "import", "ar": "استيراد", "en": "Import", "activity_code": "4690",
-     "taxes": ["standard_vat", "table_percentage", "withholding"], "buyer_tax_threshold": 500.0,
+     "taxes": ["standard_vat", "table_percentage", "withholding"], "buyer_tax_threshold": 25000.0,
      "notes_ar": "14% قيمة مضافة؛ سلع الجدول تحمل ضريبة إضافية عند الاستيراد.", "notes_en": "14% VAT; schedule goods carry additional tax on import."},
 ]
 
