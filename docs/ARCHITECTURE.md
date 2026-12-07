@@ -417,3 +417,7 @@ tax treatment must be checked by the business.
 ### Egyptian safety corrections
 
 The current e-invoice B2C ID default is EGP 25,000; explicit existing company overrides remain unchanged. An Egyptian person identifier must contain 14 digits. The Odoo addon marks multiple, grouped, fixed or negative taxes for non-disableable validation blocking; the worker also blocks mapped T3/T4/T6/T14. E-receipts and multiple taxes per line remain unsupported. Activity catalog is a subset and the wizard accepts another registered activity code without ETA verification. See [EGYPT_LIMITATIONS.md](EGYPT_LIMITATIONS.md).
+
+### Odoo tax categories and snapshot refresh
+
+Addon 17.0.1.3.0 adds `account.tax.orchida_tax_category` and a tax form field. An Egyptian outbound line must have a configured category; Odoo's tax percentage is transmitted as `tax_rate`. Missing categories, incompatible VAT key/rate combinations, and multiple, grouped, fixed, negative or price-included Odoo taxes are held before submission. After an accountant corrects the Odoo tax, the invoice Resend action posts a refreshed snapshot to `/documents/{id}/resend`. The connector checks its Odoo ID, invoice name and move type, keeps the same document identity, and records the refresh in the audit trail. The existing company-scoped authorization and DLQ-only rule still apply. UBL tax subtotals group by both category and rate. For configuration and unresolved limits see [EGYPT_LIMITATIONS.md](EGYPT_LIMITATIONS.md).

@@ -47,7 +47,8 @@ backoff retries, dead-letter exhaustion, selective resend, and inbound vendor bi
 - Simulation buttons on the Overview page; per-company integration keys on the Companies page.
 - Run tests: `python3 -m pytest tests/ -q` (see test output for the current count).
 - **Egypt-first:** the whole program opens on Egypt (ETA) by default. Switch the default country anytime from the **Settings** screen (⚙). The wizard offers a sample activity catalog, business profiles and a field for another ETA activity code. The connector supports one percentage tax per line; fixed taxes, withholding, multiple taxes and e-receipts are not yet supported. See [Egyptian scope and safety limits](docs/EGYPT_LIMITATIONS.md).
-- Real Odoo 17 E2E: `python3 scripts/odoo_e2e.py --eg-key <KEY>` (see below).
+- **Egyptian Odoo taxes:** upgrade the addon and explicitly set the Orchida category on every Egyptian tax, including zero-rated and exempt taxes. Unconfigured, multi-tax, fixed or price-included cases are held; see [configuration and limits](docs/EGYPT_LIMITATIONS.md).
+- Real Odoo 17 E2E on a disposable test database: `python3 scripts/odoo_e2e.py --eg-key <KEY>`, followed by `python3 scripts/odoo_tax_e2e.py` (simulated authority; creates test invoices).
 
 ## What's inside
 
@@ -56,14 +57,15 @@ backoff retries, dead-letter exhaustion, selective resend, and inbound vendor bi
 | `connector/` | The connector service (FastAPI + SQLAlchemy + durable queue + workers) |
 | `connector/adapters/` | Adapter framework: `eta_eg` (JSON), `zatca_sa`, `fta_ae`, `dgi_ma`, `ota_om` (UBL 2.1 XML) |
 | `connector/web/` | Bilingual operational dashboard (no build step) |
-| `odoo_addon/orchida_connector/` | Odoo 17 addon — **100% of ops inside Odoo**: posting hook, sync status, resend + fix wizard, PDF download, batch send, tax report, partner tax-profile wizard, rejection activities, webhook receiver, RBAC |
+| `odoo_addon/orchida_connector/` | Odoo 17 addon: posting hook, tax-category configuration, sync status, resend + fix wizard, PDF, batches, reports, partner profiles, activities, webhook and RBAC |
 | `tests/` | Tests: pipeline, validation, mapping, retry/DLQ, webhooks, adapters, security, isolation, API, Redis/RabbitMQ brokers, idempotency, fees, PDF, metrics, **production transport contracts (real HTTP server)**, **archive export CLI**, **research-backed compliance audit (ETA/ZATCA/PINT-AE/DGI/OTA codes, ICE, retention, legacy migration, authority rules)**, **Egypt-first defaults + business catalog + per-line tax rates** |
 | `connector/egypt.py` | Egypt business support: 100 ISIC activity codes (15 sectors) + 20 illustrative business profiles and suggested tax categories |
 | `docs/AUDIT.md` | Round-7 research-backed compliance audit vs the five authorities' official specs + Orchida platform (bilingual, with sources) |
 | `scripts/odoo_e2e.py` | Reproducible **real Odoo 17** end-to-end: outbound invoice → accepted → PDF back; signed webhook → state; inbound vendor bill |
+| `scripts/odoo_tax_e2e.py` | Disposable real Odoo 17 test: Egyptian tax classification, blocking and corrected resend against simulator |
 | `scripts/archive_export.py` | Legal archive export/verify CLI (decrypt + verify ECDSA, tar.gz + manifest, 7-year retention) |
 | `docs/ARCHITECTURE.md` | Architecture, production deployment (Redis/RabbitMQ, mTLS, OAuth2), API reference, real Odoo 17 E2E |
-| `docs/REVIEW.md` | Comprehensive bilingual review + 100% spec-coverage matrix + live-site verification |
+| `docs/REVIEW.md` | Bilingual review, implementation matrix and verification notes |
 | `docs/spec-orchida-connector.pdf` | Original product specification (Arabic) |
 
 ## Architecture (spec → implementation)

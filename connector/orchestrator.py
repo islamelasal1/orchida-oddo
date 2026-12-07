@@ -63,6 +63,7 @@ def normalize(company: Company, payload: dict) -> tuple[dict, dict]:
                 "tax": l.get("tax", "standard_vat"),
                 "tax_rate": l.get("tax_rate"),
                 "unsupported_odoo_tax": l.get("unsupported_odoo_tax", False),
+                "odoo_tax_category_missing": l.get("odoo_tax_category_missing", False),
             }
         )
     # Document-level fees/charges (spec figure 1: الخصومات، الرسوم، طريقة الدفع).
@@ -313,11 +314,26 @@ def create_inbound(session: Session, ctx: Context, company: Company, payload: di
     return doc
 
 
-def selective_resend(session: Session, ctx: Context, doc: Document, actor: str, corrections: dict | None = None) -> Document:
-    """Accountant fixes a rejected/dead document and resubmits — same record."""
+def selective_resend(session: Session, ctx: Context, doc: Document, actor: str, corrections: dict | None = None,
+                     refreshed_payload: dict | None = None) -> Document:
+    """Accountant fixes a rejected/dead document and resubmits — same record.
+
+    Odoo can refresh the invoice snapshot after a tax configuration change;
+    identity checks prevent accidentally replacing a different invoice.
+    """
     if doc.state not in {s.value for s in DLQ_STATES}:
         raise ValueError(f"Document {doc.id} is not in the dead-letter queue (state={doc.state})")
-    payload = dict(doc.payload or {})
+    if refreshed_payload is not None:
+        if not isinstance(refreshed_payload, dict) or doc.direction != "outbound" or doc.odoo_id is None:
+            raise ValueError("Refreshed payload requires an outbound Odoo invoice")
+        if refreshed_payload.get("odoo_id") != doc.odoo_id or refreshed_payload.get("name") != doc.name:
+            raise ValueError("Refreshed payload does not match the original Odoo invoice")
+        original = doc.payload or {}
+        if refreshed_payload.get("move_type") != original.get("move_type"):
+            raise ValueError("Refreshed payload cannot change the Odoo document type")
+        payload = dict(refreshed_payload)
+    else:
+        payload = dict(doc.payload or {})
     corrections = corrections or {}
     if "partner_vat" in corrections:
         payload.setdefault("partner", {})
@@ -338,6 +354,11 @@ def selective_resend(session: Session, ctx: Context, doc: Document, actor: str, 
     doc.payload = payload
     canonical, _ = normalize(session.get(Company, doc.company_id), payload)
     doc.amount_untaxed, doc.amount_tax, doc.amount_total = canonical["amount_untaxed"], canonical["amount_tax"], canonical["amount_total"]
+    if refreshed_payload is not None:
+        doc.partner_name = canonical["partner"]["name"]
+        doc.partner_tax_id = canonical["partner"]["vat"]
+        doc.currency = canonical["currency"]
+        doc.issue_date = canonical["issue_date"]
     doc.attempts = 0
     doc.rejection_code = None
     doc.rejection_reason = None
@@ -346,7 +367,8 @@ def selective_resend(session: Session, ctx: Context, doc: Document, actor: str, 
     frm, to = transition(doc, DocState.QUEUED)
     enqueue(session, doc.id, "outbound_submit", max_attempts=ctx.settings.retry_max_attempts, broker=ctx.broker)
     audit.record(session, company_id=doc.company_id, document_id=doc.id, actor=actor, action="selective_resend",
-                 from_state=frm, to_state=to, detail={"corrections": corrections})
+                 from_state=frm, to_state=to,
+                 detail={"corrections": corrections, "odoo_payload_refreshed": refreshed_payload is not None})
     return doc
 
 

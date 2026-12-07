@@ -56,6 +56,12 @@ class AccountMove(models.Model):
         # Keep only real product lines; skip tax / payment_term / section / note lines.
         for line in self.invoice_line_ids.filtered(lambda l: l.display_type in ("product", False)):
             tax = line.tax_ids[:1]
+            # A zero-percent tax is not enough to distinguish export, exemption,
+            # free zone or out-of-scope. Require the explicit category in Egypt.
+            category = tax.orchida_tax_category if tax else False
+            # Unknown company country must not silently guess an Egyptian tax
+            # subtype either; configure the company country and tax category.
+            egypt = (self.company_id.country_id.code or "") in ("", "EG")
             lines.append({
                 "name": line.name or "",
                 "product_code": line.product_id.default_code or "",
@@ -63,10 +69,13 @@ class AccountMove(models.Model):
                 "quantity": line.quantity,
                 "unit_price": line.price_unit,
                 "discount_pct": line.discount,
-                "tax": "standard_vat" if tax and tax.amount > 0 else "zero",
-                # Never silently flatten multiple, fixed, grouped or withholding taxes.
+                "tax": category or ("standard_vat" if tax and tax.amount > 0 else "zero"),
+                "tax_rate": tax.amount if tax and tax.amount_type == "percent" else None,
+                "odoo_tax_category_missing": bool(egypt and not category),
+                # Never silently flatten multiple, fixed, grouped, price-included
+                # or withholding taxes into a single percentage on a net price.
                 "unsupported_odoo_tax": len(line.tax_ids) > 1 or bool(
-                    tax and (tax.amount_type != "percent" or tax.amount < 0)
+                    tax and (tax.amount_type != "percent" or tax.amount < 0 or tax.price_include)
                 ),
             })
         return {
@@ -140,7 +149,10 @@ class AccountMove(models.Model):
                 move._orchida_submit()
                 continue
             try:
-                result = move._orchida_request("POST", f"/api/v1/documents/{move.orchida_document_id}/resend", {})
+                # Refresh the snapshot so changes to Odoo tax configuration are
+                # picked up rather than replaying the stale rejected payload.
+                result = move._orchida_request("POST", f"/api/v1/documents/{move.orchida_document_id}/resend",
+                                               {"refreshed_payload": move._orchida_payload()})
                 move.write({"orchida_sync_state": (result or {}).get("state", "queued"), "orchida_last_error": False})
                 move._orchida_log("selective_resend", None, "queued", result, actor=self.env.user.login)
                 move.message_post(body=_("Selective resend requested via Orchida connector."))

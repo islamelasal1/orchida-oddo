@@ -218,12 +218,15 @@ def build_ubl(canonical: dict, company, mapped_lines: list[dict], mapped_payment
     # --- Tax total ---
     tax_total = _el(root, CAC, "TaxTotal")
     _el(tax_total, CBC, "TaxAmount", f"{canonical['amount_tax']:.2f}", currencyID=canonical["currency"])
-    by_code: dict[str, dict] = {}
+    # A single UBL category can have multiple rates (e.g. Morocco S at
+    # 20% and 10%); aggregating by category alone misstates the breakdown.
+    by_code: dict[tuple[str, float], dict] = {}
     for ml in mapped_lines:
-        agg = by_code.setdefault(ml["tax_code"], {"base": 0.0, "tax": 0.0, "rate": ml["tax_rate"]})
+        key = (ml["tax_code"], ml["tax_rate"])
+        agg = by_code.setdefault(key, {"base": 0.0, "tax": 0.0, "rate": ml["tax_rate"]})
         agg["base"] += ml["net"]
         agg["tax"] += ml["tax_amount"]
-    for code, agg in by_code.items():
+    for (code, _rate), agg in by_code.items():
         sub = _el(tax_total, CAC, "TaxSubtotal")
         _el(sub, CBC, "TaxableAmount", f"{agg['base']:.2f}", currencyID=canonical["currency"])
         _el(sub, CBC, "TaxAmount", f"{agg['tax']:.2f}", currencyID=canonical["currency"])

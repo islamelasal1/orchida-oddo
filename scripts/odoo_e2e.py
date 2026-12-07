@@ -101,6 +101,8 @@ def setup_accounting(o: Odoo) -> dict:
     tg = o.ensure("account.tax.group", [["name", "=", "VAT E2E"]], {"name": "VAT E2E", "country_id": cid})
     tax = o.ensure("account.tax", [["name", "=", "VAT 14%"]],
                    {"name": "VAT 14%", "amount": 14, "amount_type": "percent", "type_tax_use": "sale", "tax_group_id": tg, "country_id": cid})
+    # An explicit legal category is required for Egyptian Odoo taxes.
+    o.ex("account.tax", "write", [tax], {"orchida_tax_category": "standard_vat"})
     tobj = o.ex("account.tax", "read", [tax], fields=["invoice_repartition_line_ids"])[0]
     for rl in o.ex("account.tax.repartition.line", "read", tobj["invoice_repartition_line_ids"], fields=["id", "repartition_type"]):
         if rl["repartition_type"] == "tax":

@@ -15,6 +15,7 @@
         "security/ir.model.access.csv",
         "wizards/orchida_wizard_views.xml",
         "views/account_move_views.xml",
+        "views/account_tax_views.xml",
         "views/res_partner_views.xml",
         "views/orchida_sync_log_views.xml",
         "views/res_config_settings_views.xml",

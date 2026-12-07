@@ -49,7 +49,7 @@ class OrchidaResendWizard(models.TransientModel):
             else:
                 result = move._orchida_request(
                     "POST", f"/api/v1/documents/{move.orchida_document_id}/resend",
-                    {"corrections": corrections},
+                    {"corrections": corrections, "refreshed_payload": move._orchida_payload()},
                 )
                 move.write({"orchida_sync_state": (result or {}).get("state", "queued"),
                             "orchida_last_error": False})

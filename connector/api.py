@@ -176,7 +176,9 @@ def resend_document(doc_id: str, body: dict | None = None, request: Request = No
     ctx = get_ctx(request)
     doc = _get_doc(session, p, doc_id)
     try:
-        orchestrator.selective_resend(session, ctx, doc, actor=f"{p.role}:{p.label}", corrections=(body or {}).get("corrections"))
+        orchestrator.selective_resend(session, ctx, doc, actor=f"{p.role}:{p.label}",
+                                     corrections=(body or {}).get("corrections"),
+                                     refreshed_payload=(body or {}).get("refreshed_payload"))
     except ValueError as e:
         raise HTTPException(409, str(e))
     session.commit()

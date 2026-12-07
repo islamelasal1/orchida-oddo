@@ -127,6 +127,8 @@ RULE_CATALOG = [
      "en": "Multiple, fixed or withholding tax calculation is not supported", "disableable": False},
     {"code": "invalid_tax_rate", "ar": "نسبة الضريبة غير صالحة", "en": "Invalid tax rate", "disableable": False},
     {"code": "tax_rate_required", "ar": "نسبة الضريبة أو الرسم مطلوبة للبند", "en": "Explicit line tax rate required", "disableable": False},
+    {"code": "odoo_tax_category_missing", "ar": "حدد تصنيف الضريبة في Odoo", "en": "Odoo tax category required", "disableable": False},
+    {"code": "eg_tax_category_rate", "ar": "النسبة لا تطابق تصنيف الضريبة المصرية", "en": "Rate does not match Egyptian tax category", "disableable": False},
 ]
 
 
@@ -211,6 +213,10 @@ def validate_invoice(session: Session, company, canonical: dict) -> list[Issue]:
         # amounts, withholding and multiple/grouped Odoo taxes cannot be
         # represented correctly, even when a mapping row exists.
         tax_target = mapping.resolve(session, company.id, "tax", line["tax"])
+        if line.get("odoo_tax_category_missing"):
+            issues.append(Issue("odoo_tax_category_missing", f"lines[{i}].tax",
+                                "حدد تصنيف أوركيدا للضريبة في Odoo، حتى للضريبة الصفرية",
+                                "Configure the Orchida tax category in Odoo, including for zero-rate taxes"))
         rate = line.get("tax_rate")
         if rate is not None:
             try:
@@ -226,6 +232,16 @@ def validate_invoice(session: Session, company, canonical: dict) -> list[Issue]:
             issues.append(Issue("tax_rate_required", f"lines[{i}].tax_rate",
                                 "حدد نسبة الضريبة أو الرسم لهذا البند صراحةً",
                                 "An explicit tax rate is required for this line"))
+        # Egyptian VAT semantic keys determine subtype as well as the rate.
+        # A contradictory override could otherwise emit e.g. 5% as V009.
+        fixed_vat_rates = {"standard_vat": 14.0, "reduced_5": 5.0, "zero": 0.0,
+                           "free_zone": 0.0, "exempt": 0.0, "non_taxable": 0.0}
+        if company.country_code == "EG" and line["tax"] in fixed_vat_rates:
+            effective = mapping.line_rate("EG", line)
+            if not math.isclose(effective, fixed_vat_rates[line["tax"]], abs_tol=1e-9):
+                issues.append(Issue("eg_tax_category_rate", f"lines[{i}].tax_rate",
+                                    "نسبة الضريبة لا تطابق التصنيف المصري المختار",
+                                    "Tax rate does not match the selected Egyptian tax category"))
         if line.get("unsupported_odoo_tax") or (
             company.country_code == "EG" and tax_target in {"T3", "T4", "T6", "T14"}
         ):
