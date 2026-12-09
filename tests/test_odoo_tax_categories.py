@@ -71,7 +71,8 @@ def test_resend_refresh_picks_up_category_and_retains_identity(client):
     fixed = copy.deepcopy(payload)
     fixed['lines'][0].update({'tax': 'reduced_5', 'odoo_tax_category_missing': False})
     # A different move, invoice number or document type cannot replace the snapshot.
-    for field, value in [('odoo_id', 987), ('name', 'DIFFERENT'), ('move_type', 'out_refund')]:
+    for field, value in [('odoo_id', 987), ('name', 'DIFFERENT'), ('move_type', 'out_refund'),
+                         ('doc_type', 'credit_note')]:
         bad = copy.deepcopy(fixed)
         bad[field] = value
         response = client.post(f'/api/v1/documents/{doc_id}/resend', headers=key,

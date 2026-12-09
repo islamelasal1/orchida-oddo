@@ -97,14 +97,21 @@ def webhook_signature(secret: str, timestamp: str, body: bytes) -> str:
 
 
 def verify_webhook_signature(secret: str, timestamp: str, body: bytes, signature: str, max_skew: int = 300) -> bool:
+    if not isinstance(secret, str) or not secret or not isinstance(timestamp, str) or not isinstance(signature, str):
+        return False
+    # Fixed-format ASCII hex also avoids compare_digest raising on non-ASCII.
+    if len(signature) != 64 or not all(c in "0123456789abcdef" for c in signature):
+        return False
+    if not timestamp.isascii() or not timestamp.isdecimal() or len(timestamp) > 16:
+        return False
     try:
         ts = int(timestamp)
-    except (TypeError, ValueError):
+    except ValueError:
         return False
     if abs(time.time() - ts) > max_skew:
         return False
     expected = webhook_signature(secret, timestamp, body)
-    return hmac.compare_digest(expected, signature or "")
+    return hmac.compare_digest(expected, signature)
 
 
 # --- Document signing -----------------------------------------------------

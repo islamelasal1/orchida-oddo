@@ -41,24 +41,20 @@ actor, from/to states and details. Final states are immutable except the audited
 
 ## 3. Queue & workers
 
-- Default broker: **database-backed durable queue** (`jobs` table). Atomic claiming
-  (`UPDATE … WHERE state='pending'`) makes it safe for many workers/processes; stale
-  `running` jobs are recovered on startup. Zero external dependencies — ideal for dev,
-  demo and single-node production.
-- Production scale-out (**implemented**): set `ORCHIDA_BROKER=redis` +
-  `ORCHIDA_REDIS_URL` to switch the broker to **Redis** (`connector/brokers.py`).
-  Ready list + delayed ZSET (backoff) + processing list with `RPOPLPUSH` claiming,
-  a promoter thread moving due retries, ack on completion, and crash recovery
-  re-dispatching in-flight ids. The `jobs` table stays the durable source of truth —
-  Redis is the dispatch layer, so a Redis flush never loses work (recover re-syncs).
-  Enqueues are pushed **after commit** (SQLAlchemy `after_commit` hook) so workers
-  never see uncommitted documents.
-- **RabbitMQ** (`ORCHIDA_BROKER=rabbitmq` + `ORCHIDA_RABBITMQ_URL`): a durable ready
-  queue + a TTL/dead-letter delayed queue for backoff, with **manual ack** — RabbitMQ
-  requeues unacked messages if a worker/connection dies (crash-safe, no promoter
-  thread needed). pika's BlockingConnection is serialized with a lock.
-- DB, Redis and RabbitMQ all implement the same `Broker` protocol; workers are
-  stateless and broker-agnostic — add nodes horizontally for month-end batch pressure.
+- Default broker: **database-backed queue** (`jobs` table), with conditional UPDATE
+  claiming. Recovery currently resets **all** running jobs at process startup, not
+  just jobs owned by a dead process. Use a single connector process; a second
+  concurrent process may duplicate active work.
+- Redis and RabbitMQ adapters exist, but are **not yet proven safe for horizontal
+  production scaling**. Redis/RabbitMQ DB claims are not compare-and-swap; startup
+  recovery can reclaim another live worker's job; broker publish after DB commit is
+  not a transactional outbox, so a publish failure can strand a pending DB job.
+  RabbitMQ publish/ack failure windows and the absence of distributed leases also
+  need hardening. Do not rely on Redis flush/restart to automatically re-dispatch
+  every pending database row.
+- Unexpected handler crashes retry, and on exhaustion move the corresponding
+  non-final document to dead letter and write a `worker_crash_exhausted` audit
+  event. This fallback does not currently send a notification or update Odoo.
 - Retry policy: `delay = base·2^(attempt−1) + U(0, base/2)`, capped (default 300 s),
   max attempts default 5. Validation failures never retry (they would be rejected again);
   transport 5xx/timeouts do; 4xx is permanent.
@@ -69,21 +65,37 @@ actor, from/to states and details. Final states are immutable except the audited
 
 Headers: `X-Orchida-Company` (company code), `X-Orchida-Timestamp` (unix seconds),
 `X-Orchida-Signature` = `HMAC_SHA256(secret, timestamp + "." + raw_body)` hex.
-Skew window ±300 s (replay protection). Every delivery is logged (`webhook_deliveries`),
-then applied idempotently.
+Skew window ±300 s limits the replay window; it does **not** by itself prevent
+replays. Signature checks reject missing secrets and malformed HMACs. The connector
+limits webhook bodies to 1 MiB. Authenticated supplier events are deduplicated per
+company in `supplier_webhook_receipts`; status callbacks are idempotent when repeated
+and late terminal transitions are ignored. Alert events are not deduplicated. Every
+normal-sized attempt is logged in `webhook_deliveries`.
 
 Event types:
 
 ```jsonc
 {"type":"document.status","submission_uuid":"…","status":"synced|accepted|rejected",
  "code":"ETA-BR-0142","reason":"…","authority_ref":"EG-…"}
-{"type":"supplier_invoice","payload":{ "name":"SUP-…", "partner":{…},
+{"type":"supplier_invoice","event_id":"provider-stable-event-id","payload":{ "name":"SUP-…", "partner":{…},
  "lines":[{"name":"…","uom_code":"EA","tax_code":"T1","quantity":1,"unit_price":100}], …}}
 {"type":"alert","message":"…","message_en":"…"}
 ```
 
+For supplier events, use a stable `event_id` unique within the company. The same ID
+and payload returns the existing document; the same ID with changed payload returns
+409. For backwards compatibility, missing IDs are keyed by a hash of canonical
+payload JSON; byte-identical invoices without IDs cannot be distinguished. Existing
+historic deliveries made before this table was added are not retroactively deduplicated.
+The receipt, document and job commit together (SQLite/PostgreSQL); use a controlled
+schema migration where the service DB user cannot create tables. This prevents duplicate
+connector documents on repeated delivery, **not** duplicate Odoo bills after a crash
+between the remote bill creation and local DB commit. See [operations review](OPERATIONS_REVIEW.md).
+
 The Odoo addon also exposes `/orchida/webhook` (same HMAC contract) for deployments that
-push status directly into Odoo instead of JSON-RPC write-back.
+push status directly into Odoo instead of JSON-RPC write-back. Version 17.0.1.4.0 rejects
+missing submission UUIDs and invalid statuses and ignores callbacks after terminal states.
+Limit request sizes at the Odoo reverse proxy, including chunked requests.
 
 ## 5. REST API reference (v1)
 
@@ -145,7 +157,7 @@ Install `odoo_addon/orchida_connector` (copy into your addons path, update apps 
 install "Orchida Odoo Connector — e-Invoicing"). Configure per company under
 **Settings → Accounting → Orchida e-Invoicing Connector**.
 
-**100% of operations are available inside Odoo** (spec requirement). The addon
+Several operational actions are available inside Odoo; see the limitations and operations review. The addon
 (v17.0.1.1.0) exposes every connector capability without leaving Odoo:
 
 - `account.move.action_post` override submits posted customer invoices/credit notes to the
@@ -172,7 +184,7 @@ install "Orchida Odoo Connector — e-Invoicing"). Configure per company under
   `in_invoice`, partner matched/created by VAT) and attaches the original supplier
   document (JSON) for legal retention.
 - `orchida.sync.log` + menu **Accounting → Orchida e-Invoicing → Sync Log / Tax Report**.
-- Optional direct webhook receiver `/orchida/webhook` (HMAC verified, replay-protected).
+- Optional direct webhook receiver `/orchida/webhook` (HMAC and timestamp verified; duplicate/final statuses handled idempotently).
 
 ### 7.1 Real Odoo 17 E2E (verified, reproducible)
 

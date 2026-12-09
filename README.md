@@ -28,7 +28,7 @@ lifecycle inside Odoo — for Egypt (ETA), UAE (FTA), KSA (ZATCA), Morocco (DGI)
 - سجل تدقيق شامل (كل تحديث ومَن قام به)، أرشفة قانونية مشفّرة موقّعة (ECDSA P-256).
 - عزل تام بين الشركات، صلاحيات RBAC، مفاتيح API مع تدوير، توقيع HMAC للـ Webhooks مع حماية من إعادة التشغيل.
 - OAuth2 (client credentials) + دعم mTLS في النقل الإنتاجي.
-- تحصين إنتاجي: وسيط Redis اختياري (`ORCHIDA_BROKER=redis`)، منع تكرار المستندات عند إعادة الترحيل (Idempotency)، تعديل الملفات الضريبية للعملاء وإعادة إرسال مرفوضاتهم بضغطة واحدة، تصدير الفاتورة PDF بعربية سليمة + QR، ومقاييس Prometheus على `/api/v1/metrics`.
+- قدرات تشغيلية أولية: وسيط Redis اختياري (`ORCHIDA_BROKER=redis`)، منع تكرار المستندات عند إعادة الترحيل (Idempotency)، تعديل الملفات الضريبية للعملاء وإعادة إرسال مرفوضاتهم بضغطة واحدة، تصدير الفاتورة PDF بعربية سليمة + QR، ومقاييس Prometheus على `/api/v1/metrics`.
 
 ## Quickstart (demo mode)
 
@@ -47,6 +47,7 @@ backoff retries, dead-letter exhaustion, selective resend, and inbound vendor bi
 - Simulation buttons on the Overview page; per-company integration keys on the Companies page.
 - Run tests: `python3 -m pytest tests/ -q` (see test output for the current count).
 - **Egypt-first:** the whole program opens on Egypt (ETA) by default. Switch the default country anytime from the **Settings** screen (⚙). The wizard offers a sample activity catalog, business profiles and a field for another ETA activity code. The connector supports one percentage tax per line; fixed taxes, withholding, multiple taxes and e-receipts are not yet supported. See [Egyptian scope and safety limits](docs/EGYPT_LIMITATIONS.md).
+- **Before production:** review [reliability and security risks](docs/OPERATIONS_REVIEW.md), particularly broker recovery, remote-side idempotency and concurrent outbound requests. Do not deploy multiple connector processes as an exactly-once solution.
 - **Egyptian Odoo taxes:** upgrade the addon and explicitly set the Orchida category on every Egyptian tax, including zero-rated and exempt taxes. Unconfigured, multi-tax, fixed or price-included cases are held; see [configuration and limits](docs/EGYPT_LIMITATIONS.md).
 - Real Odoo 17 E2E on a disposable test database: `python3 scripts/odoo_e2e.py --eg-key <KEY>`, followed by `python3 scripts/odoo_tax_e2e.py` (simulated authority; creates test invoices).
 
@@ -93,7 +94,7 @@ backoff retries, dead-letter exhaustion, selective resend, and inbound vendor bi
   signing, encryption, submission) runs on background workers. The queue is durable
   (DB-backed by default; Redis/RabbitMQ in production) and survives restarts.
 - **Webhooks, not polling** — Orchida pushes `synced / accepted / rejected / alert` events,
-  HMAC-SHA256 signed with a per-company secret and a timestamp window (replay protection).
+  HMAC-SHA256 signed with a per-company secret and timestamp freshness window; see the operations review for replay and idempotency limits.
 - **Failure management** — transient errors retry with exponential backoff + jitter;
   exhausted or permanently rejected documents land in the **dead-letter queue** with the
   exact reason; accountants fix fields and **selectively resend the same record** (no

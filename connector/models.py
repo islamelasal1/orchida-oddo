@@ -231,6 +231,21 @@ class WebhookDelivery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
+class SupplierWebhookReceipt(Base):
+    """Durable, company-scoped idempotency record for inbound supplier events."""
+
+    __tablename__ = "supplier_webhook_receipts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), nullable=False)
+    event_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    document_id: Mapped[str | None] = mapped_column(ForeignKey("documents.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    __table_args__ = (UniqueConstraint("company_id", "event_key", name="uq_supplier_webhook_receipt"),)
+
+
 class Batch(Base):
     """Month-end / bulk submission group (roadmap: batch processing)."""
 

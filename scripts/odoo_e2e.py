@@ -162,6 +162,18 @@ def flow_webhook(o: Odoo, move: int, submission: str, args) -> None:
     assert st == "accepted", f"webhook did not update state (got {st})"
     bad = httpx.post(url, content=body, headers={**hdr, "X-Orchida-Signature": "bad"})
     assert bad.status_code == 401, f"bad signature not rejected (got {bad.status_code})"
+    replay = httpx.post(url, content=body, headers={**hdr, "X-Orchida-Signature": sig})
+    assert replay.status_code == 200 and replay.json().get("duplicate"), "replay was not idempotent"
+    late = {**event, "status": "rejected", "reason": "late"}
+    late_body = json.dumps(late).encode()
+    late_sig = hmac.new(secret.encode(), ts.encode() + b"." + late_body, hashlib.sha256).hexdigest()
+    late_res = httpx.post(url, content=late_body, headers={**hdr, "X-Orchida-Signature": late_sig})
+    assert late_res.status_code == 200 and late_res.json().get("ignored"), "late callback not ignored"
+    missing = json.dumps({"type": "document.status", "status": "accepted"}).encode()
+    missing_sig = hmac.new(secret.encode(), ts.encode() + b"." + missing, hashlib.sha256).hexdigest()
+    missing_res = httpx.post(url, content=missing, headers={**hdr, "X-Orchida-Signature": missing_sig})
+    assert missing_res.status_code == 400, "missing submission accepted"
+    assert o.ex("account.move", "read", [move], fields=["orchida_sync_state"])[0]["orchida_sync_state"] == "accepted"
     o.ex("account.move", "write", [move], {"orchida_sync_state": "rejected", "orchida_last_error": "ETA-BR-0142: e2e"})
     acts = o.ex("mail.activity", "search_read", [["res_model", "=", "account.move"], ["res_id", "=", move]], fields=["summary"])
     assert any("Orchida" in (a["summary"] or "") for a in acts), "no rejection activity scheduled"

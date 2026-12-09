@@ -323,6 +323,10 @@ def selective_resend(session: Session, ctx: Context, doc: Document, actor: str, 
     """
     if doc.state not in {s.value for s in DLQ_STATES}:
         raise ValueError(f"Document {doc.id} is not in the dead-letter queue (state={doc.state})")
+    # Inbound bills need an inbound-specific retry path; do not enqueue them as
+    # outbound invoices or report a successful resend that never processes.
+    if doc.direction != "outbound":
+        raise ValueError("Inbound supplier bill resend is not supported")
     if refreshed_payload is not None:
         if not isinstance(refreshed_payload, dict) or doc.direction != "outbound" or doc.odoo_id is None:
             raise ValueError("Refreshed payload requires an outbound Odoo invoice")
@@ -338,7 +342,6 @@ def selective_resend(session: Session, ctx: Context, doc: Document, actor: str, 
     if "partner_vat" in corrections:
         payload.setdefault("partner", {})
         payload["partner"] = {**payload["partner"], "vat": corrections["partner_vat"]}
-        doc.partner_tax_id = corrections["partner_vat"]
     if "payment_method" in corrections:
         payload["payment_method"] = corrections["payment_method"]
     if "lines" in corrections:  # [{index, uom?, tax?}]
@@ -351,8 +354,11 @@ def selective_resend(session: Session, ctx: Context, doc: Document, actor: str, 
         for k in ("amount_untaxed", "amount_tax", "amount_total"):
             payload.pop(k, None)  # recompute after line edits
     payload.pop("simulate", None)  # a corrected resend goes through the clean path
-    doc.payload = payload
     canonical, _ = normalize(session.get(Company, doc.company_id), payload)
+    if canonical["doc_type"] != doc.doc_type:
+        raise ValueError("Resend cannot change the document type")
+    doc.payload = payload
+    doc.partner_tax_id = canonical["partner"]["vat"]
     doc.amount_untaxed, doc.amount_tax, doc.amount_total = canonical["amount_untaxed"], canonical["amount_tax"], canonical["amount_total"]
     if refreshed_payload is not None:
         doc.partner_name = canonical["partner"]["name"]

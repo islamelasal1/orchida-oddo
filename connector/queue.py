@@ -128,9 +128,27 @@ class WorkerPool:
                                 j.last_error = "worker crash (see logs)"
                                 if j.attempts >= j.max_attempts:
                                     j.state = "dead"
+                                    # The handler transaction was rolled back. Do
+                                    # not leave its document stuck in queued or
+                                    # retrying after the final worker crash.
+                                    from . import audit
+                                    from .models import Document
+                                    from .state import DocState, FINAL_STATES, TRANSITIONS, transition
+
+                                    doc = s2.get(Document, j.document_id)
+                                    if doc is not None and doc.state not in {x.value for x in FINAL_STATES}:
+                                        if DocState.DEAD_LETTER in TRANSITIONS.get(doc.state, set()):
+                                            frm, to = transition(doc, DocState.DEAD_LETTER)
+                                            doc.attempts = j.attempts
+                                            doc.last_error = "Worker crashed repeatedly; see server logs"
+                                            audit.record(s2, company_id=doc.company_id, document_id=doc.id,
+                                                         actor=worker_name, action="worker_crash_exhausted",
+                                                         from_state=frm, to_state=to,
+                                                         detail={"job_id": j.id, "attempts": j.attempts})
                                 else:
                                     j.state = "pending"
                                     j.run_at = utcnow()
+                                j.locked_by = None
                                 s2.commit()
                     self._finalize(job_id)
             except Exception:  # noqa: BLE001

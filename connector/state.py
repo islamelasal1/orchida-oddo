@@ -34,7 +34,7 @@ DLQ_STATES = {DocState.REJECTED, DocState.DEAD_LETTER}
 
 TRANSITIONS: dict[str, set[str]] = {
     DocState.POSTED: {DocState.QUEUED},
-    DocState.QUEUED: {DocState.PREPARING},
+    DocState.QUEUED: {DocState.PREPARING, DocState.DEAD_LETTER},
     DocState.PREPARING: {DocState.SIGNED, DocState.DEAD_LETTER, DocState.BILL_CREATED, DocState.RETRYING},
     DocState.SIGNED: {DocState.SUBMITTED, DocState.RETRYING, DocState.DEAD_LETTER},
     DocState.SUBMITTED: {DocState.SYNCED, DocState.ACCEPTED, DocState.REJECTED, DocState.RETRYING, DocState.DEAD_LETTER},
@@ -43,7 +43,7 @@ TRANSITIONS: dict[str, set[str]] = {
     DocState.REJECTED: {DocState.QUEUED},  # selective resend
     DocState.DEAD_LETTER: {DocState.QUEUED},  # selective resend
     DocState.ACCEPTED: set(),
-    DocState.RECEIVED: {DocState.PREPARING},
+    DocState.RECEIVED: {DocState.PREPARING, DocState.DEAD_LETTER},
     DocState.BILL_CREATED: set(),
 }
 

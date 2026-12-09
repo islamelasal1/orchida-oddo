@@ -242,12 +242,19 @@ async def orchida_webhook(
     company = session.scalar(select(Company).where(Company.code == x_orchida_company))
     if company is None:
         raise HTTPException(401, "Unknown company")
-    body = await request.body()
+    # Bound memory use before parsing or logging an untrusted payload.
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > 1024 * 1024:
+            raise HTTPException(413, "Webhook body exceeds 1 MiB")
+        chunks.append(chunk)
+    body = b"".join(chunks)
     try:
         result = webhooks.process_delivery(session, ctx, company, body, x_orchida_signature, x_orchida_timestamp)
     except webhooks.WebhookError as e:
         session.commit()
-        raise HTTPException(401, str(e))
+        raise HTTPException(e.status_code, str(e))
     session.commit()
     return result
 
@@ -463,8 +470,10 @@ def update_partner(company_id: int, partner_id: int, body: dict, request: Reques
 @router.post("/partners/{company_id}/{partner_id}/fix-resend")
 def partner_fix_resend(company_id: int, partner_id: int, request: Request,
                        session: Session = Depends(get_session), p: Principal = Depends(require("accountant"))):
-    """Fix the partner's tax ID and selectively resend every DLQ document that
-    belongs to this partner — one action, no duplicate records."""
+    """Fix the partner's tax ID and selectively resend outbound DLQ documents.
+
+    Inbound bills require a separate retry path and are intentionally excluded.
+    """
     ctx = get_ctx(request)
     company_id = scoped_company(p, session, company_id)
     profile = session.get(PartnerProfile, partner_id)
@@ -474,6 +483,7 @@ def partner_fix_resend(company_id: int, partner_id: int, request: Request,
         raise HTTPException(422, "Set the partner tax_id first (PUT the profile)")
     dlq = session.scalars(
         select(Document).where(Document.company_id == profile.company_id,
+                               Document.direction == "outbound",
                                Document.state.in_([s.value for s in DLQ_STATES]))
     ).all()
     resent = []

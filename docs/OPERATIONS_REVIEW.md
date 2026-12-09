@@ -1,0 +1,22 @@
+# Reliability and security review
+
+This document distinguishes tested behavior from remaining deployment risks. Egypt remains the default country; changing it is a Settings action. Do not treat a simulated acceptance as a tax-authority clearance.
+
+## Corrections in this revision
+
+- Supplier webhook redelivery is keyed per company by a provider `event_id`, or by a canonical payload hash when no ID is supplied. A database unique constraint and an atomic insert prevent concurrent deliveries from creating multiple connector documents/jobs; the receipt is committed with the document and job. A reused ID with a different payload returns HTTP 409. Events delivered before deployment of the new table are not retroactively tracked. Identical invoices without IDs cannot be distinguished. Use a stable, unique provider event ID and retain the deduplication table.
+- Connector status callbacks require a non-empty submission ID; malformed signed JSON and non-object events receive HTTP 400, forged signatures HTTP 401, and oversized bodies HTTP 413. HMAC timestamp checks are only a freshness window, not a substitute for replay detection. Webhook sessions are restored after each delivery. Alerts can still be replayed within the window.
+- The Odoo direct webhook rejects missing IDs and invalid statuses, treats duplicate status as a no-op and ignores conflicting/late events after accepted/rejected/dead-letter states. Upgrade the Odoo addon to 17.0.1.4.0 and restart it. Enforce a reverse-proxy body limit, including chunked requests.
+- A worker that repeatedly crashes unexpectedly marks the document dead-letter and writes an audit event instead of leaving it queued forever. This fallback does not update Odoo or send a notification. Inbound supplier bill resend is explicitly rejected until an inbound-specific retry is implemented. Outbound refreshed resends also reject attempts to change document type.
+
+## Important unresolved risks
+
+1. **Worker distribution:** startup recovery resets all `running` jobs, even if owned by a live process. Redis and RabbitMQ claims are not DB compare-and-swap; publish is after DB commit, without a transactional outbox or a complete pending-row reconciliation. Therefore do not run multiple connector processes or promise exactly-once queue delivery. A robust fix needs leases/heartbeats, atomic ownership, a transactional outbox/reconciliation loop, fencing and failure-injection tests on real brokers.
+2. **External side effects:** supplier deduplication prevents repeated webhook delivery from creating a second connector document, but not a second draft bill if Odoo creates one and the connector crashes before committing the result. Similarly, a transport timeout after Orchida receives a submission can cause a repeated submission. Require an end-to-end idempotency key implemented and honored by each remote system, plus reconciliation for unknown outcomes.
+3. **Concurrent outbound submission:** existing Odoo move deduplication checks for a prior row but is not protected by a database unique constraint; concurrent posts may race. Historical duplicates must be identified and resolved before adding a constraint.
+4. **Production credentials/configuration:** demo defaults include a predictable admin token and simulator; explicitly configure strong secrets, TLS, access controls, a durable shared encryption key, backup/restore and an actual Orchida contract. Signing here is not an ETA CAdES signature and simulator responses are not clearance. Run a migration with appropriate DB privileges; the new table is auto-created only where the service has permission. Review earlier archived documents and tax mappings before sending.
+5. **Tax and document scope:** Egyptian multi-tax lines, fixed taxes, withholding, price-included taxes and e-receipts remain unsupported; some are blocked deliberately. Historical tax rules and buyer thresholds require independent verification. See [Egyptian limitations](EGYPT_LIMITATIONS.md).
+
+## Verification
+
+Run `python3 -m pytest -o addopts='' -q`. Supplier replay tests cover duplicate IDs, changed content, company isolation, canonical payload fallback, malformed events, rollback and concurrent deliveries. `tests/test_webhook_postgres.py` is optional: set `ORCHIDA_TEST_POSTGRES_URL` to a **dedicated disposable** PostgreSQL database; it creates tables and records. Real Odoo smoke coverage is in `scripts/odoo_e2e.py`: it creates financial test data and must be run only against an isolated test database. Neither exercise verifies live Orchida/ETA behavior.
